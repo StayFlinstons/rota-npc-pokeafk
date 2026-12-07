@@ -92,6 +92,7 @@
     return (h ? h + ':' + p(m) : m) + ':' + p(s % 60);
   };
   let derrotasSeguidas = 0;
+  let semIconeSeguidos = 0;
   const zerarRelogio = () => {
     relogio.acumulado = 0; relogio.desde = null; relogio.concluida = false;
     stats.vencidos = 0; stats.tentados = 0; stats.derrotas = 0; derrotasSeguidas = 0;
@@ -371,6 +372,12 @@
 
   /* ---- localizar o ícone azul (em HTML ou desenhado no canvas) ---- */
   const DY_PADRAO = 1.6; // NPC fica ~1,6x a altura do ícone abaixo do centro do ícone
+  // Ensinar PADRÃO (medido no jogo): ícone azul cor 40,124,224 desenhado no canvas e o NPC
+  // ~3,4 alturas do ícone abaixo dele. É igual em qualquer conta/tela, então contas novas já
+  // funcionam sem o 🎯 Ensinar. Se a pessoa ensinar, o ensinado dela vale no lugar deste.
+  const ALVO_PADRAO = { v: 2, icone: { tipo: 'canvas', cor: [40, 124, 224], h: 16, rx: -48, ry: -68 }, npc: { dx: 0, dy: 3.4 } };
+  const ensinado = () => cfg.alvoEnsinado && cfg.alvoEnsinado.v === 2;
+  const alvo = () => (ensinado() ? cfg.alvoEnsinado : ALVO_PADRAO);
 
   function iconeHeuristico() {
     const re = /sword|espad|battle|batalh|fight|desafi|duel/i;
@@ -437,7 +444,7 @@
 
   /** Clica no NPC: acha o ícone e clica abaixo dele (escala pelo tamanho do ícone = responsivo). */
   async function clicarNpcAbaixoDoIcone(icone, fatorDy = 1) {
-    const a = cfg.alvoEnsinado && cfg.alvoEnsinado.v === 2 ? cfg.alvoEnsinado : null;
+    const a = alvo();
     const dx = a ? a.npc.dx : 0, dy = (a ? a.npc.dy : DY_PADRAO) * fatorDy;
     const x = icone.x + dx * icone.h, y = icone.y + dy * icone.h;
     await clickAt(x, y);
@@ -445,7 +452,7 @@
   }
 
   function localizarIcone() {
-    const a = cfg.alvoEnsinado && cfg.alvoEnsinado.v === 2 ? cfg.alvoEnsinado : null;
+    const a = alvo();
     let el = null;
     if (a && a.icone.tipo === 'dom') el = iconeDom(a.icone.sig);
     if (!el && !(a && a.icone.tipo === 'canvas')) el = iconeHeuristico();
@@ -610,10 +617,19 @@
       }
       if (res === 'sem-icone') {
         puladas.set(npc.chave, 'sem ícone azul');
+        semIconeSeguidos++;
         log(npc.nome + ': sem ícone azul → pulando');
+        if (semIconeSeguidos >= 5) {
+          // vários seguidos = o macro é que não está enxergando o ícone (não os NPCs)
+          for (const [k, motivo] of [...puladas]) if (motivo === 'sem ícone azul') puladas.delete(k);
+          semIconeSeguidos = 0;
+          log('⛔ Não achei o ícone azul em 5 NPCs seguidos. Faça o 🎯 Ensinar (ícone e depois o NPC) e aperte F8.');
+          break;
+        }
         await pausa();
         continue;
       }
+      semIconeSeguidos = 0;
       if (res !== 'ok') {
         log('não consegui iniciar a batalha (se repetir, use ♻ Limpar e 🎯 Ensinar)');
         await sleep(1000);
@@ -752,7 +768,7 @@
     $('go').className = running ? 's' : '';
     $('vel').textContent = 'Velocidade: ' + vel().nome;
     const c = ultimoContador ? ` · ${ultimoContador.feitos}/${ultimoContador.total}` : '';
-    const a = cfg.alvoEnsinado && cfg.alvoEnsinado.v === 2 ? 'NPC ensinado ✔' : 'não ensinado (use 🎯)';
+    const a = ensinado() ? 'NPC ensinado ✔' : 'ícone: padrão ✔';
     $('st').textContent = `Vencidos: ${stats.vencidos}${c} · derrotas: ${stats.derrotas} · pulados: ${puladas.size} · ${a}`;
     $('log').textContent = logs.join('\n');
     renderRelogio();
@@ -799,5 +815,5 @@
 
   document.body.appendChild(host);
   render();
-  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado };
+  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado, localizarIcone };
 })();

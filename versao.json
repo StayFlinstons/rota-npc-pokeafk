@@ -1,9 +1,9 @@
 {
-  "versao": "1.3.0",
-  "notas": "Várias contas: use o CONTAS.bat (até 5 contas ao mesmo tempo)",
+  "versao": "1.3.1",
+  "notas": "Contas novas funcionam sem o Ensinar (ícone padrão embutido) e para se não achar o ícone em 5 NPCs seguidos",
   "arquivos": {
     "rota_npc.py": "db7909e914a44170779e592f62ff27649a10d7c1199b96aebc07cf6517969e5c",
-    "pokeafk-rota-npc.user.js": "7d41bf04449bcb0084e5744675f3853490bb4907d14cd5aa3408362b10f3ece1",
+    "pokeafk-rota-npc.user.js": "2fc696927f7c30de5b95b3ebcb0f87fb550b6f02d2373d42294ae6bd74cf5ded",
     "atualizar.py": "8c29d7ef2a2a61cde975282d754411c31457bbdca7e1ecc12518b8854103df1e",
     "LEIA-ME.txt": "06ad65749a1b7bb1c1c546b7d9ad3b5f3505ca0e4e432dc956a84ae183927612",
     "CONTAS.bat": "d5493309eb05910c002556d5b8353441a4e2ee86d976da160ff412b83ab1f5b0"
