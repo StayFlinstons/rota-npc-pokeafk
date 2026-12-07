@@ -1,11 +1,11 @@
 {
-  "versao": "1.8.0",
-  "notas": "Repescagem automatica no fim (tenta de novo, um por um, os NPCs pulados); so pula o lugar inteiro depois de 3 falhas sem nenhum sucesso",
+  "versao": "1.9.0",
+  "notas": "Lembra os NPCs fechados (sem insignia) entre rotas e so testa 1 por lugar; resposta 'falta insignia' agora fica salva de verdade",
   "arquivos": {
     "rota_npc.py": "44f161497a04ff8b71da7036db850b9620e13a30ce8b23868292e1d231de287c",
-    "pokeafk-rota-npc.user.js": "29a26afe2c2f70b897635fe96151317bbfe1242e3e5984cfbc57dbb868d70032",
+    "pokeafk-rota-npc.user.js": "a007b7389f77721bfb052690ef8231b8ec9c0f3193d822c6b7e466fc989b635a",
     "atualizar.py": "8c29d7ef2a2a61cde975282d754411c31457bbdca7e1ecc12518b8854103df1e",
-    "LEIA-ME.txt": "b96447acaa405def6e1fb7d403a6fa03223b8d088677d257545db03172f3b8ec",
+    "LEIA-ME.txt": "40fea70d51efe782b46e171f7b77c078d99481ca275e235e656e2087abe62a1e",
     "CONTAS.bat": "d5493309eb05910c002556d5b8353441a4e2ee86d976da160ff412b83ab1f5b0"
   }
 }

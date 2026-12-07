@@ -61,18 +61,21 @@
     turbo: { nome: '⚡ Turbo', f: 0.25, poll: 100 },
   };
 
-  // só o alvo ensinado e a velocidade são salvos; o resto sempre vem dos DEFAULTS
+  // salvos: alvo ensinado, velocidade, "sem ícone = sem insígnia" e NPCs fechados; o resto vem dos DEFAULTS
   const loadCfg = () => {
     const c = { ...DEFAULTS, velocidade: 'rapida' };
     try {
       const s = JSON.parse(localStorage.getItem(STORE) || '{}');
       c.alvoEnsinado = s.alvoEnsinado || null;
       if (VELOCIDADES[s.velocidade]) c.velocidade = s.velocidade;
+      c.semIconeEhInsignia = !!s.semIconeEhInsignia;
+      c.fechados = Array.isArray(s.fechados) ? s.fechados : [];
     } catch {}
     return c;
   };
   const saveCfg = () => {
-    try { localStorage.setItem(STORE, JSON.stringify({ alvoEnsinado: cfg.alvoEnsinado, velocidade: cfg.velocidade })); } catch {}
+    try { localStorage.setItem(STORE, JSON.stringify({ alvoEnsinado: cfg.alvoEnsinado, velocidade: cfg.velocidade,
+      semIconeEhInsignia: !!cfg.semIconeEhInsignia, fechados: cfg.fechados || [] })); } catch {}
   };
   let cfg = loadCfg();
   const vel = () => VELOCIDADES[cfg.velocidade] || VELOCIDADES.normal;
@@ -303,7 +306,24 @@
   // (os de cima já foram feitos/pulados), em vez de descer a lista inteira de novo
   let ultimoScroll = 0;
   let ultimoVistos = 0; // quantos NPCs a última varredura completa enxergou na lista
-  const serve = (c) => c.disponivel && !puladas.has(c.chave) && !(c.local && locaisBloqueados.has(c.local));
+  // NPCs FECHADOS (lembrados entre rotas): NPC que dá pra teleportar mas não dá pra desafiar
+  // (sem ícone azul / pede insígnia) nas duas passadas. Nas próximas rotas ele nem tenta esses;
+  // só testa 1 por lugar ("sondagem") pra perceber quando a pessoa ganhar a insígnia.
+  const fechados = () => new Set(cfg.fechados || []);
+  const sondados = new Set(); // lugares cujo NPC fechado já foi testado nesta rota
+  const ehFechado = (c) => fechados().has(c.chave);
+  const serve = (c) => c.disponivel && !puladas.has(c.chave) && !(c.local && locaisBloqueados.has(c.local)) &&
+    !(ehFechado(c) && sondados.has(c.local || c.chave));
+  function marcarFechado(npc) {
+    const f = fechados(); if (f.has(npc.chave)) return;
+    f.add(npc.chave); cfg.fechados = [...f]; saveCfg();
+    log(`🔒 ${npc.nome} anotado como fechado: nas próximas rotas ele não perde tempo com ele`);
+  }
+  function abrirLocal(local) { // ganhou a insígnia: libera todos os fechados daquele lugar
+    const antes = (cfg.fechados || []).length;
+    cfg.fechados = (cfg.fechados || []).filter(k => k.split('|')[1] !== local);
+    if (cfg.fechados.length !== antes) { saveCfg(); log(`🔓 ${local}: liberou! Vou tentar todos de lá de novo.`); }
+  }
 
   async function proximoNpc() {
     const cards = lerCards();
@@ -619,7 +639,7 @@
         const derr = stats.derrotas ? ` · ${stats.derrotas} derrota(s) (dá pra tentar de novo hoje)` : '';
         // REPESCAGEM (1 vez): tenta de novo, UM POR UM, os pulados por falhas que podem ter sido
         // passageiras e os NPCs dos lugares que foram pulados inteiros
-        const certos = ['derrota', 'bloqueado', 'precisa de insígnia'];
+        const certos = ['derrota', 'bloqueado', 'precisa de insígnia', 'fechado'];
         const tentarDeNovo = [...puladas].filter(([, m]) => !certos.includes(m)).map(([k]) => k);
         if (!repescagemFeita && (tentarDeNovo.length || locaisBloqueados.size)) {
           repescagemFeita = true;
@@ -634,7 +654,9 @@
         const motivos = {};
         for (const m of puladas.values()) motivos[m] = (motivos[m] || 0) + 1;
         const resumo = Object.entries(motivos).map(([m, n]) => `${n} ${m}`).join(', ');
+        const nFech = (cfg.fechados || []).length;
         log(`ℹ NPCs vistos na lista: ${ultimoVistos}` + (resumo ? ` · pulados: ${resumo}` : '') +
+            (nFech ? ` · ${nFech} NPC(s) anotados como fechados (♻ Limpar esquece)` : '') +
             (locaisBloqueados.size ? ` · lugares pulados: ${[...locaisBloqueados].join(', ')}` : '') +
             '. Apertar F8 de novo tenta os pulados outra vez.');
         relogio.concluida = true;
@@ -648,12 +670,25 @@
       }
       ultimoNpc = npc.chave;
       stats.tentados++;
-      log('→ ' + npc.nome);
+      const sondagem = ehFechado(npc);
+      if (sondagem) sondados.add(npc.local || npc.chave);
+      log('→ ' + npc.nome + (sondagem ? ' (testando se já liberou)' : ''));
 
       const erro = await teleportar(npc);
       if (erro) { puladas.set(npc.chave, erro); log(npc.nome + ': ' + erro); continue; }
 
       const res = await desafiar(npc.nome);
+      if ((res === 'insignia' || res === 'sem-icone') && (sondagem || repescagemFeita || res === 'insignia')) {
+        // falhou de novo (ou o NPC disse que precisa de insígnia): anota como fechado
+        marcarFechado(npc);
+        sondados.add(npc.local || npc.chave); // os outros fechados dali: nem tenta nesta rota
+      }
+      if (sondagem && (res === 'insignia' || res === 'sem-icone')) {
+        puladas.set(npc.chave, 'fechado');
+        log(npc.nome + ': continua fechado → pulando os fechados de ' + (npc.local || 'lá'));
+        await pausa();
+        continue;
+      }
       if (res === 'insignia') {
         puladas.set(npc.chave, 'precisa de insígnia');
         log(`${npc.nome}: precisa de insígnia → pulando`);
@@ -677,7 +712,7 @@
         continue;
       }
       lugaresSemIcone.clear(); // achou o ícone: o macro está enxergando normalmente
-      if (res === 'ok' && npc.local) locaisComSucesso.add(npc.local);
+      if (res === 'ok' && npc.local) { locaisComSucesso.add(npc.local); if (sondagem) abrirLocal(npc.local); }
       if (res !== 'ok') {
         log('não consegui iniciar a batalha (se repetir, use ♻ Limpar e 🎯 Ensinar)');
         await sleep(1000);
@@ -711,7 +746,7 @@
       // rota nova depois de uma concluída: cronômetro do zero e tenta de novo os que foram pulados
       zerarRelogio();
       puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); lugaresSemIcone.clear(); semIconePorLocal.clear();
-      repescagemFeita = false;
+      repescagemFeita = false; sondados.clear();
     }
     running = true; ultimoNpc = null; relogio.desde = Date.now(); render();
     try { await loop(); }
@@ -742,7 +777,7 @@
   function respostaBug() {
     fecharPergunta();
     desfazerSemIcone();
-    cfg.semIconeEhInsignia = false; saveCfg();
+    cfg.semIconeEhInsignia = false; cfg.fechados = []; saveCfg();
     log('🐞 vamos ensinar de novo: vá até um NPC COM o ícone azul e siga os passos.');
     ensinar();
   }
@@ -876,7 +911,7 @@
     saveCfg(); log('velocidade: ' + vel().nome);
   };
   $('reset').onclick = () => {
-    puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); lugaresSemIcone.clear(); semIconePorLocal.clear(); locaisComSucesso.clear(); repescagemFeita = false; cfg.alvoEnsinado = null; cfg.semIconeEhInsignia = false; saveCfg(); fecharPergunta();
+    puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); lugaresSemIcone.clear(); semIconePorLocal.clear(); locaisComSucesso.clear(); repescagemFeita = false; sondados.clear(); cfg.fechados = []; cfg.alvoEnsinado = null; cfg.semIconeEhInsignia = false; saveCfg(); fecharPergunta();
     if (!running) zerarRelogio();
     log('lista de pulados, ícone e cronômetro limpos');
   };

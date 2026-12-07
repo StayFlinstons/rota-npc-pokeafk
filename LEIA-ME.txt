@@ -119,6 +119,13 @@ DICAS
 - "♻ Limpar" apaga o que foi ensinado e a lista de NPCs pulados.
 - O log no painel mostra o que ele está fazendo.
 - NPCs bloqueados (sem insígnia) são pulados automaticamente.
+- No fim da rota ele faz uma REPESCAGEM: tenta de novo, um por um,
+  os NPCs que pulou (falhas passageiras não ficam pra trás).
+- NPCs FECHADOS (dá pra teleportar mas não dá pra desafiar, ex.:
+  ginásio sem a insígnia) ficam anotados: nas próximas rotas ele
+  não perde tempo com eles, só testa 1 por lugar pra ver se já
+  liberou. Ganhou a insígnia? Ele percebe sozinho e libera.
+  (♻ Limpar esquece a lista de fechados.)
 - Se ele não achar o ícone azul em 5 lugares seguidos, o painel
   PERGUNTA o motivo:
     🔒 "Sim, falta insígnia" = os NPCs estão mesmo sem o ícone
