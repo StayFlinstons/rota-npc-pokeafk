@@ -1,8 +1,8 @@
 {
-  "versao": "1.6.1",
-  "notas": "Mensagem clara quando o Windows (Controle Inteligente de Aplicativos) bloqueia o Playwright",
+  "versao": "1.6.2",
+  "notas": "Link certo do Python 3.13.17 na mensagem de bloqueio do Windows",
   "arquivos": {
-    "rota_npc.py": "2e141f6e01dcbe70e8ec5a2ca4d1a9d56863d435390832050680dbc1e8acdfab",
+    "rota_npc.py": "44f161497a04ff8b71da7036db850b9620e13a30ce8b23868292e1d231de287c",
     "pokeafk-rota-npc.user.js": "64beac47fe484b7c19e55f6bd9740887f8393eeadb4e473ea3056e9048a8f4e2",
     "atualizar.py": "8c29d7ef2a2a61cde975282d754411c31457bbdca7e1ecc12518b8854103df1e",
     "LEIA-ME.txt": "b96447acaa405def6e1fb7d403a6fa03223b8d088677d257545db03172f3b8ec",
