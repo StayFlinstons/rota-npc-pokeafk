@@ -89,8 +89,12 @@ DICAS
   deixa abas escondidas mais lentas e o macro pode se perder.
 - "♻ Limpar" apaga o que foi ensinado e a lista de NPCs pulados.
 - O log no painel mostra o que ele está fazendo.
-- NPCs bloqueados (sem insígnia) ou que você não conseguiu vencer
-  2 vezes são pulados automaticamente.
+- NPCs bloqueados (sem insígnia) são pulados automaticamente.
+- DERROTA: se perder para um NPC, ele pula esse NPC e segue
+  (perder não gasta o dia: dá pra tentar de novo depois, com o
+  time mais forte — é só iniciar de novo).
+  Se perder 3 batalhas SEGUIDAS, o macro para sozinho: provavelmente
+  o time está fraco ou desmaiado. Cure/fortaleça e aperte F8.
 
 
 PROBLEMAS COMUNS

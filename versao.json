@@ -1,10 +1,10 @@
 {
-  "versao": "1.1.1",
-  "notas": "Cronômetro da rota + atualizações chegam na hora",
+  "versao": "1.2.0",
+  "notas": "Reconhece derrota: pula o NPC, conta derrotas e para após 3 derrotas seguidas",
   "arquivos": {
     "rota_npc.py": "badd363715ab18258d937042be12be42f701b94f04401d35b0e3565656fed22e",
-    "pokeafk-rota-npc.user.js": "75b29595ef6abbaef75535a5b580d5862b60a730bc5ad2dba84c84289fac871d",
+    "pokeafk-rota-npc.user.js": "9ca292b761dfd49d5a785fe423181ac7e45eb386c8bc2e31f482126c31d47648",
     "atualizar.py": "e7999ce085cdeeb3b906d88761e8fefa75f0cc003a3d9f2186d53c1347c98400",
-    "LEIA-ME.txt": "5088f74f4a512587e2398c316e41db78291ce724c3d2ee91b878e16af16f9a22"
+    "LEIA-ME.txt": "5f1aa50b8c60113f5e178e033a064f0a8fe15d14043e2256de784a67427d7db3"
   }
 }

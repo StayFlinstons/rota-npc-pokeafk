@@ -39,6 +39,7 @@
     esperaMinBatalha: 4000,
     batalhaMax: 300000,          // 5 min no máximo por batalha
     maxTentativas: 2,            // tentativas por NPC antes de pular
+    maxDerrotasSeguidas: 3,      // para o macro depois de X derrotas seguidas (time fraco/desmaiado)
     teclaMapa: 'KeyM',
     teclasInteragir: ['Space', 'Enter', 'KeyE'],
     // textos que só aparecem DURANTE a batalha (HUD: botão "Desistir", painel "Combate")
@@ -81,7 +82,7 @@
   const tentativas = new Map();   // nome -> nº de tentativas
   const puladas = new Map();      // nome -> motivo
   const locaisBloqueados = new Set(); // lugares onde os NPCs pedem insígnia
-  const stats = { vencidos: 0, tentados: 0 };
+  const stats = { vencidos: 0, tentados: 0, derrotas: 0 };
   // cronômetro: conta só o tempo com o macro rodando (pausas com F8 não contam)
   const relogio = { acumulado: 0, desde: null, concluida: false };
   const tempoMs = () => relogio.acumulado + (relogio.desde ? Date.now() - relogio.desde : 0);
@@ -90,7 +91,11 @@
     const p = (n) => String(n).padStart(2, '0');
     return (h ? h + ':' + p(m) : m) + ':' + p(s % 60);
   };
-  const zerarRelogio = () => { relogio.acumulado = 0; relogio.desde = null; relogio.concluida = false; stats.vencidos = 0; stats.tentados = 0; };
+  let derrotasSeguidas = 0;
+  const zerarRelogio = () => {
+    relogio.acumulado = 0; relogio.desde = null; relogio.concluida = false;
+    stats.vencidos = 0; stats.tentados = 0; stats.derrotas = 0; derrotasSeguidas = 0;
+  };
   let ultimoNpc = null;
   let ultimoContador = null;
 
@@ -516,7 +521,15 @@
     return 'falhou';
   }
 
-  /** Batalha é automática: só espera a janela "Resultado da Batalha" e clica em CONTINUAR. */
+  /** Lê a janela "Resultado da Batalha": 'vitoria' | 'derrota' | '?' */
+  function lerResultado() {
+    if (porTexto(/^DERROTA!?$/).length || porTexto(/VOCE PERDEU PARA/).length) return 'derrota';
+    if (porTexto(/^VITORIA!?$/).length) return 'vitoria';
+    return '?';
+  }
+
+  /** Batalha é automática: espera a janela "Resultado da Batalha", lê o resultado e clica em CONTINUAR.
+   *  Retorna 'vitoria' | 'derrota' | '?' */
   async function esperarFimBatalha() {
     const fim = Date.now() + cfg.batalhaMax;
     let semSinal = 0;
@@ -525,19 +538,20 @@
       if (janelaResultado()) {
         const b = porTexto(exato(cfg.botoesFimBatalha)).filter(e => !desabilitado(e))[0];
         if (b) {
-          const r = porTexto(/^(VITORIA|DERROTA|EMPATE)!?$/)[0];
-          log('resultado: ' + (r ? txt(r) : '?') + ' → CONTINUAR');
+          const res = lerResultado();
+          log('resultado: ' + ({ vitoria: 'VITÓRIA', derrota: 'DERROTA', '?': '?' })[res] + ' → CONTINUAR');
           await pausa();
           await clicar(b);
           await waitFor(() => !janelaResultado(), 5000);
-          return;
+          return res;
         }
       }
       // segurança: se a batalha sumiu sem tela de resultado por um tempo, segue em frente
       semSinal = sinaisBatalha() ? 0 : semSinal + 500;
-      if (semSinal >= 8000) return;
+      if (semSinal >= 8000) return '?';
       await sleep(500);
     }
+    return '?';
   }
 
   /* ============================ LOOP ============================ */
@@ -567,7 +581,8 @@
       if (!npc) {
         const t = tempoMs();
         const media = stats.vencidos ? ' · média ' + fmtTempo(t / stats.vencidos) + ' por NPC' : '';
-        log(`✅ Rota concluída em ${fmtTempo(t)} · ${stats.vencidos} vencidos${media}`);
+        const derr = stats.derrotas ? ` · ${stats.derrotas} derrota(s) (dá pra tentar de novo hoje)` : '';
+        log(`✅ Rota concluída em ${fmtTempo(t)} · ${stats.vencidos} vencidos${derr}${media}`);
         relogio.concluida = true;
         break;
       }
@@ -605,7 +620,20 @@
         continue;
       }
       log('batalhando…');
-      await esperarFimBatalha();
+      const resultado = await esperarFimBatalha();
+      if (resultado === 'derrota') {
+        stats.derrotas++; derrotasSeguidas++;
+        // perder não gasta o dia, mas tentar de novo agora daria no mesmo: pula e segue
+        puladas.set(npc.chave, 'derrota');
+        log(`${npc.nome}: derrota → pulando (${derrotasSeguidas}/${cfg.maxDerrotasSeguidas} seguidas)`);
+        if (derrotasSeguidas >= cfg.maxDerrotasSeguidas) {
+          log(`⛔ ${derrotasSeguidas} derrotas seguidas: time fraco ou desmaiado. Parei — cure/fortaleça o time e aperte F8.`);
+          derrotasSeguidas = 0;
+          break;
+        }
+      } else if (resultado === 'vitoria') {
+        derrotasSeguidas = 0;
+      }
       await pausa(2);
     }
     running = false;
@@ -725,7 +753,7 @@
     $('vel').textContent = 'Velocidade: ' + vel().nome;
     const c = ultimoContador ? ` · ${ultimoContador.feitos}/${ultimoContador.total}` : '';
     const a = cfg.alvoEnsinado && cfg.alvoEnsinado.v === 2 ? 'NPC ensinado ✔' : 'não ensinado (use 🎯)';
-    $('st').textContent = `Vencidos: ${stats.vencidos}${c} · pulados: ${puladas.size} · ${a}`;
+    $('st').textContent = `Vencidos: ${stats.vencidos}${c} · derrotas: ${stats.derrotas} · pulados: ${puladas.size} · ${a}`;
     $('log').textContent = logs.join('\n');
     renderRelogio();
   }
@@ -771,5 +799,5 @@
 
   document.body.appendChild(host);
   render();
-  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats };
+  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado };
 })();
