@@ -1,11 +1,11 @@
 {
-  "versao": "1.4.1",
-  "notas": "Áreas sem insígnia: pula o lugar inteiro quando 2 NPCs dali não têm ícone (não para mais o macro)",
+  "versao": "1.5.0",
+  "notas": "Ao iniciar com 2+ contas, pergunta quais abrir (todas, 1, 1 3...)",
   "arquivos": {
-    "rota_npc.py": "2440e269c1984fb8743b9631183cfa5e4c77b5613ab5232facfc16e948f2d3d1",
+    "rota_npc.py": "30237b67e6848dba3ddfeb1c39dde3fe1835f092f751b9b25f71d26760b3edcf",
     "pokeafk-rota-npc.user.js": "1db71ccfe0df145ca32c2acbc00e05626c7431c24a60c938b38ca60d8adeee0a",
     "atualizar.py": "8c29d7ef2a2a61cde975282d754411c31457bbdca7e1ecc12518b8854103df1e",
-    "LEIA-ME.txt": "106a5dd37a73cfc4b433ca523fd91643cdded75004a313a9968157a1fe108bd4",
+    "LEIA-ME.txt": "35fda124acf7a76ce1478bf2bcce6b701c37d0c473b9b3ef809e466222699d91",
     "CONTAS.bat": "d5493309eb05910c002556d5b8353441a4e2ee86d976da160ff412b83ab1f5b0"
   }
 }

@@ -219,48 +219,63 @@ def abrir_em_janela(conta, forcado=None):
     subprocess.Popen(cmd, cwd=str(PASTA), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
 
 
+def contas_logadas(nome):
+    return [c for c in range(1, MAX_CONTAS + 1) if caminho_perfil(nome, c).exists()]
+
+
 def menu(forcado=None):
-    """Menu das contas (CONTAS.bat)."""
+    """Pergunta quais contas abrir (3-INICIAR.bat com 2+ contas, ou CONTAS.bat)."""
+    import re
     nome, _ = achar_navegador(forcado)
     while True:
-        usadas = [c for c in range(1, MAX_CONTAS + 1) if caminho_perfil(nome, c).exists()]
-        print("\n" + "=" * 46)
-        print(f"  ROTA NPC - CONTAS   (navegador: {NOMES[nome]})")
-        print("=" * 46)
-        for c in range(1, MAX_CONTAS + 1):
-            print(f"  {c}) Conta {c}" + ("   (já configurada)" if c in usadas else "   (nova: faça o login primeiro)"))
+        usadas = contas_logadas(nome)
+        lista = ", ".join(map(str, usadas)) if usadas else "nenhuma"
         print()
-        print("  T) Abrir TODAS as contas configuradas")
-        print("  L) Fazer login numa conta")
-        print("  S) Sair")
+        print("=" * 52)
+        print(f"  ROTA NPC - QUAIS CONTAS ABRIR?   (navegador: {NOMES[nome]})")
+        print("=" * 52)
+        print(f"  Contas logadas: {lista}")
+        print()
+        if usadas:
+            print(f"  Enter    = abrir TODAS ({lista})")
+            print("  Números  = abrir só essas. Ex.:  1   ou   2   ou   1 3   ou   2,3")
+        print(f"  L        = login de uma conta nova (1 a {MAX_CONTAS})")
+        print("  S        = sair")
         try:
-            op = input("\nEscolha e aperte Enter: ").strip().lower().lstrip("﻿")
+            print()
+            op = input("Sua escolha: ").strip().lower().lstrip("﻿")
         except EOFError:
             return
-        if op in ("s", "sair", ""):
+        if op in ("s", "sair"):
             return
-        if op == "t":
-            if not usadas:
-                print("Nenhuma conta configurada ainda. Use L para fazer o login.")
-                continue
-            for c in usadas:
-                abrir_em_janela(c, forcado)
-            print(f"Abrindo contas: {', '.join(map(str, usadas))}. Em cada janela do jogo: F8 para iniciar.")
-        elif op == "l":
+        if op == "l":
             c = input(f"Login em qual conta (1-{MAX_CONTAS})? ").strip()
             if c.isdigit() and 1 <= int(c) <= MAX_CONTAS:
                 login(forcado, int(c))
             else:
                 print("Conta inválida.")
-        elif op.isdigit() and 1 <= int(op) <= MAX_CONTAS:
-            c = int(op)
-            if c not in usadas:
-                print(f"A conta {c} ainda não tem login. Use L e escolha {c}.")
+            continue
+        if op in ("", "t", "todas"):
+            escolhidas = usadas
+            if not escolhidas:
+                print("Nenhuma conta logada ainda. Digite L para fazer o login.")
                 continue
-            abrir_em_janela(c, forcado)
-            print(f"Abrindo a conta {c}. No jogo: F8 para iniciar.")
         else:
-            print("Opção inválida.")
+            nums = [int(n) for n in re.findall(r"\d+", op)]
+            if not nums:
+                print("Opção inválida.")
+                continue
+            faltando = [n for n in nums if n not in usadas]
+            if faltando:
+                print(f"Conta(s) {', '.join(map(str, faltando))} sem login. Digite L para logar primeiro.")
+                continue
+            escolhidas = sorted(set(nums))
+        for c in escolhidas:
+            abrir_em_janela(c, forcado)
+        print()
+        print(f"Abrindo conta(s) {', '.join(map(str, escolhidas))}, cada uma na sua janela. "
+              "Em cada jogo: F8 para iniciar.")
+        print("Pode fechar esta janela, ou escolher mais contas abaixo.")
 
 
 def esperar_tecla(segundos):
@@ -286,23 +301,22 @@ def esperar_tecla(segundos):
 
 
 def iniciar(forcado=None):
-    """3-INICIAR.bat: abre todas as contas configuradas depois de alguns segundos;
-    apertando uma tecla nesse tempo, abre o menu de contas."""
+    """3-INICIAR.bat.
+    - 2+ contas logadas: pergunta quais abrir (todas, uma, algumas).
+    - 1 conta (ou nenhuma): abre direto nesta janela; uma tecla nos 4 s abre o menu
+      (para logar uma conta nova)."""
     nome, _ = achar_navegador(forcado)
-    usadas = [c for c in range(1, MAX_CONTAS + 1) if caminho_perfil(nome, c).exists()] or [1]
-    desc = f"a Conta {usadas[0]}" if len(usadas) == 1 else "as contas " + ", ".join(map(str, usadas))
-    print(f"Abrindo {desc} em 4 segundos...")
-    print(">>> Aperte QUALQUER TECLA agora para abrir o MENU de contas (abrir outra conta, login de conta nova).")
+    usadas = contas_logadas(nome)
+    if len(usadas) >= 2:
+        menu(forcado)
+        return
+    conta = usadas[0] if usadas else 1
+    print(f"Abrindo a Conta {conta} em 4 segundos...")
+    print(">>> Aperte QUALQUER TECLA agora para o MENU de contas (ex.: logar uma conta nova).")
     if esperar_tecla(4):
         menu(forcado)
         return
-    if len(usadas) == 1:
-        asyncio.run(main(forcado, usadas[0]))  # uma conta: roda nesta mesma janela, como sempre
-        return
-    for c in usadas:
-        abrir_em_janela(c, forcado)
-    print(f"Contas {', '.join(map(str, usadas))} abertas (cada uma na sua janela). Em cada jogo: F8 para iniciar.")
-    menu(forcado)
+    asyncio.run(main(forcado, conta))  # uma conta: roda nesta mesma janela, como sempre
 
 
 def ler_conta(args):

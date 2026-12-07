@@ -70,20 +70,21 @@ COMO USAR (todo dia)
 
 VÁRIAS CONTAS (até 5)
 ---------------------
-Tudo pelo 3-INICIAR.bat. Ao abrir ele mostra:
-   "Abrindo ... em 4 segundos"
-   - Não apertou nada: abre TODAS as contas configuradas
-     (quem só tem uma conta não percebe diferença nenhuma).
-   - Apertou QUALQUER TECLA nesses 4 s: abre o MENU de contas:
-       1-5) abre aquela conta
-       T)   abre todas as contas configuradas
-       L)   faz o login de uma conta (1ª vez de cada conta)
-       S)   sair
+Tudo pelo 3-INICIAR.bat.
+   - Com SÓ 1 conta: ele mostra "Abrindo a Conta 1 em 4 segundos"
+     e abre sozinho. (Apertando qualquer tecla nesses 4 s abre o
+     menu abaixo, pra logar uma conta nova.)
+   - Com 2 ou mais contas: ele PERGUNTA quais abrir:
+       Enter    abre TODAS as contas logadas
+       1        abre só a Conta 1
+       1 3      abre só as Contas 1 e 3  (ou 2,3  etc.)
+       L        faz o login de uma conta nova (1 a 5)
+       S        sair
 
 - A conta que você já usava é a CONTA 1.
 - Conta nova: no menu escolha L, digite o número (ex.: 2), faça o
   login com a outra conta do jogo e FECHE a janela. Pronto: da
-  próxima vez ela já abre junto com as outras.
+  próxima vez ela já aparece na lista.
 - Contas novas já funcionam sem o ENSINAR (o painel mostra
   "ícone: padrão ✔"). Só faça o ENSINAR se ele errar o clique.
 - Cada conta abre em uma janela do jogo + uma janela preta própria.
