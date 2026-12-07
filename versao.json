@@ -1,11 +1,11 @@
 {
-  "versao": "1.5.0",
-  "notas": "Ao iniciar com 2+ contas, pergunta quais abrir (todas, 1, 1 3...)",
+  "versao": "1.6.0",
+  "notas": "Sem icone azul em 5 lugares: o painel pergunta se falta insignia (pula e continua) ou se esta bugado (Ensinar)",
   "arquivos": {
     "rota_npc.py": "30237b67e6848dba3ddfeb1c39dde3fe1835f092f751b9b25f71d26760b3edcf",
-    "pokeafk-rota-npc.user.js": "1db71ccfe0df145ca32c2acbc00e05626c7431c24a60c938b38ca60d8adeee0a",
+    "pokeafk-rota-npc.user.js": "64beac47fe484b7c19e55f6bd9740887f8393eeadb4e473ea3056e9048a8f4e2",
     "atualizar.py": "8c29d7ef2a2a61cde975282d754411c31457bbdca7e1ecc12518b8854103df1e",
-    "LEIA-ME.txt": "35fda124acf7a76ce1478bf2bcce6b701c37d0c473b9b3ef809e466222699d91",
+    "LEIA-ME.txt": "b96447acaa405def6e1fb7d403a6fa03223b8d088677d257545db03172f3b8ec",
     "CONTAS.bat": "d5493309eb05910c002556d5b8353441a4e2ee86d976da160ff412b83ab1f5b0"
   }
 }

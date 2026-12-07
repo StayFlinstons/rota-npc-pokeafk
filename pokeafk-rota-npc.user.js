@@ -628,11 +628,10 @@
         }
         // sem ícone em 5 LUGARES DIFERENTES seguidos = o macro é que não está enxergando o ícone
         lugaresSemIcone.add(npc.local || npc.chave);
-        if (lugaresSemIcone.size >= 5) {
-          for (const [k, motivo] of [...puladas]) if (motivo === 'sem ícone azul') puladas.delete(k);
-          for (const l of lugaresSemIcone) locaisBloqueados.delete(l);
-          lugaresSemIcone.clear(); semIconePorLocal.clear();
-          log('⛔ Não achei o ícone azul em 5 lugares diferentes seguidos. Faça o 🎯 Ensinar (ícone e depois o NPC) e aperte F8.');
+        // (se o usuário já disse que é falta de insígnia, não para: só vai pulando os lugares)
+        if (lugaresSemIcone.size >= 5 && !cfg.semIconeEhInsignia) {
+          log('❓ Não achei o ícone azul em 5 lugares diferentes seguidos. Está bugado ou falta insígnia? Responda no painel.');
+          perguntar();
           break;
         }
         await pausa();
@@ -667,6 +666,7 @@
 
   async function start() {
     if (running) return;
+    if ($('ask').style.display !== 'none') { fecharPergunta(); desfazerSemIcone(); } // ignorou a pergunta: tenta tudo de novo
     if (relogio.concluida) zerarRelogio(); // rota nova depois de uma concluída: cronômetro do zero
     running = true; ultimoNpc = null; relogio.desde = Date.now(); render();
     try { await loop(); }
@@ -677,6 +677,30 @@
     }
   }
   const stop = () => { running = false; log('parado'); render(); };
+
+  /* ---- pergunta: "sem ícone" em vários lugares = bug ou falta de insígnia? ---- */
+  const perguntar = () => { $('ask').style.display = 'block'; };
+  const fecharPergunta = () => { $('ask').style.display = 'none'; };
+  const desfazerSemIcone = () => { // volta a tentar os NPCs/lugares pulados por "sem ícone"
+    for (const [k, motivo] of [...puladas]) if (motivo === 'sem ícone azul') puladas.delete(k);
+    for (const l of lugaresSemIcone) locaisBloqueados.delete(l);
+    lugaresSemIcone.clear(); semIconePorLocal.clear();
+  };
+  function respostaInsignia() {
+    fecharPergunta();
+    for (const l of lugaresSemIcone) locaisBloqueados.add(l); // pula esses lugares inteiros
+    lugaresSemIcone.clear();
+    cfg.semIconeEhInsignia = true; saveCfg();
+    log('🔒 ok: lugares sem ícone azul = falta insígnia. Vou só pulando eles (♻ Limpar desfaz).');
+    start();
+  }
+  function respostaBug() {
+    fecharPergunta();
+    desfazerSemIcone();
+    cfg.semIconeEhInsignia = false; saveCfg();
+    log('🐞 vamos ensinar de novo: vá até um NPC COM o ícone azul e siga os passos.');
+    ensinar();
+  }
 
   /* ============================ ENSINAR ============================ */
   /**
@@ -746,6 +770,9 @@
       .st{margin-top:4px;opacity:.85}
       .log{margin-top:6px;max-height:110px;overflow:auto;font-size:.9em;opacity:.8;white-space:pre-wrap}
       .min .body{display:none}
+      .ask{margin-top:6px;padding:6px;border:1px solid #d6a42d;border-radius:8px;background:#3a2f12cc}
+      .ask b{display:block;margin-bottom:4px}
+      .ask button{margin-top:4px;width:100%}
     </style>
     <div class="p">
       <div class="h"><span>⚔ Rota NPC${window.__rotaConta ? ' · Conta ' + window.__rotaConta : ''}</span><button class="g" id="min" style="flex:0">–</button></div>
@@ -757,6 +784,12 @@
         </div>
         <div class="row" style="margin-top:4px">
           <button class="g" id="vel" title="Clique para trocar a velocidade"></button>
+        </div>
+        <div class="ask" id="ask" style="display:none">
+          <b>❓ Não achei o ícone azul de espadas em 5 lugares seguidos.</b>
+          Os NPCs desses lugares estão SEM o ícone azul no jogo?
+          <button id="askIns">🔒 Sim, falta insígnia — pular e continuar</button>
+          <button id="askBug" class="g">🐞 Não, tem ícone — está bugado (Ensinar)</button>
         </div>
         <div class="tm" id="tm"></div>
         <div class="st" id="st"></div>
@@ -777,7 +810,7 @@
     $('go').className = running ? 's' : '';
     $('vel').textContent = 'Velocidade: ' + vel().nome;
     const c = ultimoContador ? ` · ${ultimoContador.feitos}/${ultimoContador.total}` : '';
-    const a = ensinado() ? 'NPC ensinado ✔' : 'ícone: padrão ✔';
+    const a = (ensinado() ? 'NPC ensinado ✔' : 'ícone: padrão ✔') + (cfg.semIconeEhInsignia ? ' · 🔒 sem ícone = sem insígnia' : '');
     $('st').textContent = `Vencidos: ${stats.vencidos}${c} · derrotas: ${stats.derrotas} · pulados: ${puladas.size} · ${a}`;
     $('log').textContent = logs.join('\n');
     renderRelogio();
@@ -790,13 +823,15 @@
   setInterval(() => { if (running) renderRelogio(); }, 1000);
   $('go').onclick = () => (running ? stop() : start());
   $('teach').onclick = ensinar;
+  $('askIns').onclick = respostaInsignia;
+  $('askBug').onclick = respostaBug;
   $('vel').onclick = () => {
     const ordem = Object.keys(VELOCIDADES);
     cfg.velocidade = ordem[(ordem.indexOf(cfg.velocidade) + 1) % ordem.length];
     saveCfg(); log('velocidade: ' + vel().nome);
   };
   $('reset').onclick = () => {
-    puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); lugaresSemIcone.clear(); semIconePorLocal.clear(); cfg.alvoEnsinado = null; saveCfg();
+    puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); lugaresSemIcone.clear(); semIconePorLocal.clear(); cfg.alvoEnsinado = null; cfg.semIconeEhInsignia = false; saveCfg(); fecharPergunta();
     if (!running) zerarRelogio();
     log('lista de pulados, ícone e cronômetro limpos');
   };
@@ -824,5 +859,5 @@
 
   document.body.appendChild(host);
   render();
-  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado, localizarIcone };
+  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado, localizarIcone, perguntar };
 })();

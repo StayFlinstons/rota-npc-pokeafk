@@ -119,6 +119,14 @@ DICAS
 - "♻ Limpar" apaga o que foi ensinado e a lista de NPCs pulados.
 - O log no painel mostra o que ele está fazendo.
 - NPCs bloqueados (sem insígnia) são pulados automaticamente.
+- Se ele não achar o ícone azul em 5 lugares seguidos, o painel
+  PERGUNTA o motivo:
+    🔒 "Sim, falta insígnia" = os NPCs estão mesmo sem o ícone
+       azul no jogo. Ele pula esses lugares e continua, e não
+       pergunta mais (até você clicar em ♻ Limpar).
+    🐞 "Não, tem ícone — está bugado" = o ícone aparece mas ele
+       não enxerga. Abre o ENSINAR: vá num NPC COM o ícone azul e
+       faça os 2 cliques.
 - DERROTA: se perder para um NPC, ele pula esse NPC e segue
   (perder não gasta o dia: dá pra tentar de novo depois, com o
   time mais forte — é só iniciar de novo).
