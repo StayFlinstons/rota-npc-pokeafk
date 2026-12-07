@@ -1,10 +1,10 @@
 {
-  "versao": "1.1.0",
-  "notas": "Cronômetro: mostra quanto tempo a rota levou (e a média por NPC)",
+  "versao": "1.1.1",
+  "notas": "Cronômetro da rota + atualizações chegam na hora",
   "arquivos": {
     "rota_npc.py": "badd363715ab18258d937042be12be42f701b94f04401d35b0e3565656fed22e",
     "pokeafk-rota-npc.user.js": "75b29595ef6abbaef75535a5b580d5862b60a730bc5ad2dba84c84289fac871d",
-    "atualizar.py": "e38f696f75e85d3ccd3062e376b9c5121914bf28558616d39ac35bca49445d19",
+    "atualizar.py": "e7999ce085cdeeb3b906d88761e8fefa75f0cc003a3d9f2186d53c1347c98400",
     "LEIA-ME.txt": "5088f74f4a512587e2398c316e41db78291ce724c3d2ee91b878e16af16f9a22"
   }
 }

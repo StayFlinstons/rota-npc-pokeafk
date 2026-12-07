@@ -20,13 +20,34 @@ PASTA = Path(__file__).resolve().parent
 LOCAL = PASTA / "versao.json"
 
 
+HEADERS = {"User-Agent": "rota-npc-atualizador", "Cache-Control": "no-cache"}
+_ref = None
+
+
+def ref_atual():
+    """Id do último envio (commit) no GitHub. Baixar por esse id evita a cópia
+    antiga que o raw.githubusercontent guarda por ~5 min. Se a consulta falhar,
+    usa o nome do ramo (funciona igual, só pode demorar uns minutos)."""
+    global _ref
+    if _ref is None:
+        try:
+            req = urllib.request.Request(
+                f"https://api.github.com/repos/{REPO}/commits/{RAMO}",
+                headers={**HEADERS, "Accept": "application/vnd.github.sha"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                sha_commit = r.read().decode().strip()
+            _ref = sha_commit if len(sha_commit) == 40 else RAMO
+        except Exception:
+            _ref = RAMO
+    return _ref
+
+
 def url(arquivo):
-    # o ?t= evita pegar uma cópia antiga em cache
-    return f"https://raw.githubusercontent.com/{REPO}/{RAMO}/{arquivo}?t={int(time.time())}"
+    return f"https://raw.githubusercontent.com/{REPO}/{ref_atual()}/{arquivo}?t={int(time.time())}"
 
 
 def baixar(arquivo):
-    req = urllib.request.Request(url(arquivo), headers={"User-Agent": "rota-npc-atualizador", "Cache-Control": "no-cache"})
+    req = urllib.request.Request(url(arquivo), headers=HEADERS)
     with urllib.request.urlopen(req, timeout=15) as r:
         return r.read()
 
