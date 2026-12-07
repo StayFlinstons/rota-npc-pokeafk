@@ -1,0 +1,745 @@
+// ==UserScript==
+// @name         PokeAFK – Rota de NPC automática
+// @namespace    pokeafk-rota-npc
+// @version      1.0.0
+// @description  Abre o mapa, percorre a lista de NPCs, teleporta até os disponíveis e desafia sozinho.
+// @match        *://pokeafk.io/*
+// @match        *://*.pokeafk.io/*
+// @grant        none
+// @run-at       document-idle
+// ==/UserScript==
+
+/*
+ * Como funciona (independente de resolução/zoom/navegador):
+ *  - NÃO usa coordenadas fixas de tela. Encontra os elementos pelo TEXTO
+ *    ("NPCs", "Desafiar", "Teleportar até lá", "Nv. 34"...) e clica no centro
+ *    real de cada um, calculado na hora com getBoundingClientRect().
+ *  - O único ponto que pode depender do jogo é o ícone azul de espadas em
+ *    cima do NPC. Para ele o script tenta, em ordem:
+ *      1) o alvo que você "ensinou" (botão 🎯 no painel);
+ *      2) qualquer ícone na página com nome/classe de espada/batalha;
+ *      3) botões de texto tipo "Batalhar/Desafiar/Lutar";
+ *      4) teclas de interação (Espaço, Enter, E).
+ *
+ * Atalho: F8 liga/desliga.
+ */
+
+(() => {
+  'use strict';
+  if (window.top !== window || window.__rotaNpcCarregado) return; // só 1 vez, só na página principal
+  window.__rotaNpcCarregado = true;
+
+  /* ============================ CONFIG ============================ */
+  const STORE = 'pokeafk_rota_npc_v1';
+  const DEFAULTS = {
+    passo: 500,                  // pausa entre ações (ms)
+    timeoutLista: 8000,
+    timeoutTeleporte: 10000,
+    timeoutInicioBatalha: 3000,  // por estratégia de clique
+    esperaMinBatalha: 4000,
+    batalhaMax: 300000,          // 5 min no máximo por batalha
+    maxTentativas: 2,            // tentativas por NPC antes de pular
+    teclaMapa: 'KeyM',
+    teclasInteragir: ['Space', 'Enter', 'KeyE'],
+    // textos que só aparecem DURANTE a batalha (HUD: botão "Desistir", painel "Combate")
+    sinaisBatalha: ['DESISTIR', 'COMBATE'],
+    // janela "Desafio de Batalha" -> botão "Lutar"
+    tituloDesafio: /DESAFIO DE BATALHA/,
+    botaoLutar: ['LUTAR'],
+    // janela "Resultado da Batalha" -> botão "Continuar"
+    tituloResultado: /RESULTADO DA BATALHA/,
+    botoesFimBatalha: ['CONTINUAR'],
+    botoesDesafio: ['BATALHAR', 'DESAFIAR', 'ENFRENTAR', 'INICIAR BATALHA'],
+    alvoEnsinado: null,
+  };
+
+  // velocidade: f = multiplicador das pausas, poll = de quanto em quanto tempo olha a tela (ms)
+  const VELOCIDADES = {
+    normal: { nome: '🐢 Normal', f: 1, poll: 250 },
+    rapida: { nome: '🐇 Rápida', f: 0.5, poll: 150 },
+    turbo: { nome: '⚡ Turbo', f: 0.25, poll: 100 },
+  };
+
+  // só o alvo ensinado e a velocidade são salvos; o resto sempre vem dos DEFAULTS
+  const loadCfg = () => {
+    const c = { ...DEFAULTS, velocidade: 'rapida' };
+    try {
+      const s = JSON.parse(localStorage.getItem(STORE) || '{}');
+      c.alvoEnsinado = s.alvoEnsinado || null;
+      if (VELOCIDADES[s.velocidade]) c.velocidade = s.velocidade;
+    } catch {}
+    return c;
+  };
+  const saveCfg = () => {
+    try { localStorage.setItem(STORE, JSON.stringify({ alvoEnsinado: cfg.alvoEnsinado, velocidade: cfg.velocidade })); } catch {}
+  };
+  let cfg = loadCfg();
+  const vel = () => VELOCIDADES[cfg.velocidade] || VELOCIDADES.normal;
+
+  /* ============================ ESTADO ============================ */
+  let running = false;
+  const tentativas = new Map();   // nome -> nº de tentativas
+  const puladas = new Map();      // nome -> motivo
+  const locaisBloqueados = new Set(); // lugares onde os NPCs pedem insígnia
+  const stats = { vencidos: 0, tentados: 0 };
+  let ultimoNpc = null;
+  let ultimoContador = null;
+
+  class Parado extends Error {}
+  const checkRun = () => { if (!running) throw new Parado(); };
+  const sleep = async (ms) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { checkRun(); await new Promise(r => setTimeout(r, Math.min(100, end - Date.now()))); }
+  };
+  const waitFor = async (fn, timeout, every) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      checkRun();
+      const v = fn();
+      if (v) return v;
+      await new Promise(r => setTimeout(r, every || vel().poll));
+    }
+    return null;
+  };
+  // pausa entre ações, ajustada pela velocidade escolhida (mínimo 60 ms)
+  const pausa = (mult = 1) => sleep(Math.max(60, cfg.passo * mult * vel().f));
+
+  /* ============================ DOM ============================ */
+  const norm = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/\s+/g, ' ').trim().toUpperCase();
+  const txt = (el) => norm(el.textContent);
+
+  function temTamanho(el) {
+    if (!el || !el.isConnected) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return false;
+    const cs = getComputedStyle(el);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.05;
+  }
+  function naTela(el) {
+    if (!temTamanho(el)) return false;
+    const r = el.getBoundingClientRect();
+    return r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+  }
+
+  /** Elementos "mais profundos" cujo texto bate com a regex. */
+  function porTexto(re, { root = document.body, soNaTela = true } = {}) {
+    const out = [];
+    for (const el of root.querySelectorAll('*')) {
+      if (el === host || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
+      const t = txt(el);
+      if (!t || !re.test(t)) continue;
+      let filhoBate = false;
+      for (const c of el.children) { if (re.test(txt(c))) { filhoBate = true; break; } }
+      if (filhoBate) continue;
+      if (soNaTela ? naTela(el) : temTamanho(el)) out.push(el);
+    }
+    return out;
+  }
+  const exato = (lista) => new RegExp('^(' + lista.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')$');
+
+  const clicavel = (el) => el.closest('button,a,[role="button"],[tabindex]') || el;
+
+  function desabilitado(el) {
+    const b = clicavel(el);
+    if (b.disabled || b.getAttribute('aria-disabled') === 'true' || b.closest('[disabled]')) return true;
+    const cs = getComputedStyle(b);
+    return cs.pointerEvents === 'none' || +cs.opacity < 0.6 || cs.cursor === 'not-allowed';
+  }
+
+  /*
+   * Clique REAL: quando o script roda pelo lançador em Python (rota_npc.py), ele expõe
+   * window.__rotaClick / window.__rotaKey, que mandam o clique pelo próprio navegador
+   * (evento confiável, igual a um clique de verdade, sem mexer no seu mouse).
+   * Sem o lançador, cai no clique simulado (que o jogo pode ignorar).
+   */
+  const temReal = () => typeof window.__rotaClick === 'function';
+  async function clickAt(x, y, alvo) {
+    if (temReal()) {
+      host.style.pointerEvents = 'none';           // painel não pode "roubar" o clique
+      try { await window.__rotaClick(Math.round(x), Math.round(y)); }
+      finally { host.style.pointerEvents = ''; }
+      return;
+    }
+    const t = alvo || document.elementFromPoint(x, y);
+    if (!t) return;
+    const base = { bubbles: true, cancelable: true, composed: true, view: window,
+      clientX: x, clientY: y, screenX: x + screenX, screenY: y + screenY };
+    const p = { ...base, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    t.dispatchEvent(new PointerEvent('pointerover', p));
+    t.dispatchEvent(new PointerEvent('pointermove', p));
+    t.dispatchEvent(new PointerEvent('pointerdown', { ...p, button: 0, buttons: 1 }));
+    t.dispatchEvent(new MouseEvent('mousedown', { ...base, button: 0, buttons: 1 }));
+    t.dispatchEvent(new PointerEvent('pointerup', { ...p, button: 0, buttons: 0 }));
+    t.dispatchEvent(new MouseEvent('mouseup', { ...base, button: 0, buttons: 0 }));
+    t.dispatchEvent(new MouseEvent('click', { ...base, button: 0, buttons: 0 }));
+  }
+  async function clicar(el) {
+    const b = clicavel(el);
+    b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const r = b.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    // clica no que realmente está por cima naquele ponto (se for parte do mesmo botão)
+    const topo = document.elementFromPoint(x, y);
+    await clickAt(x, y, topo && (b.contains(topo) || topo.contains(b)) ? topo : b);
+  }
+
+  const KEYS = { KeyM: ['m', 77], Space: [' ', 32], Enter: ['Enter', 13], KeyE: ['e', 69], Escape: ['Escape', 27] };
+  async function tecla(code) {
+    if (typeof window.__rotaKey === 'function') { await window.__rotaKey(code); return; }
+    const [key, kc] = KEYS[code] || [code, 0];
+    const alvo = document.querySelector('canvas') || document.body;
+    for (const tipo of ['keydown', 'keyup']) {
+      const ev = new KeyboardEvent(tipo, { key, code, bubbles: true, cancelable: true, composed: true });
+      Object.defineProperty(ev, 'keyCode', { get: () => kc });
+      Object.defineProperty(ev, 'which', { get: () => kc });
+      alvo.dispatchEvent(ev);
+    }
+  }
+
+  /* ============================ JOGO ============================ */
+  const mapaAberto = () => porTexto(/^MAPA/).length > 0 && porTexto(/^HUNTS ?\d*$/).length > 0;
+  // textos podem vir "colados" (ex.: "Faltam" e "361" em elementos separados -> "FALTAM361")
+  const listaNpcAberta = () =>
+    porTexto(/^FALTAM ?\d+/).length > 0 || porTexto(/VENCIDOS HOJE/).length > 0 ||
+    (porTexto(/^NPCS?$/).length > 0 && porTexto(/^DESAFIAR$/).length > 0);
+
+  function lerContador() {
+    const el = porTexto(/\d+ ?DE ?\d+ ?VENCIDOS/)[0];
+    const m = el && txt(el).match(/(\d+) ?DE ?(\d+) ?VENCIDOS/);
+    return m ? { feitos: +m[1], total: +m[2] } : null;
+  }
+
+  async function abrirMapa(timeout = 15000) {
+    if (mapaAberto()) return true;
+    const fim = Date.now() + timeout;
+    while (Date.now() < fim) {
+      await tecla(cfg.teclaMapa);
+      if (await waitFor(mapaAberto, 1500)) return true;
+      // fallback: botão da barra com title/aria "mapa"
+      const b = [...document.querySelectorAll('[title],[aria-label]')]
+        .find(e => /mapa|map/i.test(e.getAttribute('title') || e.getAttribute('aria-label') || '') && naTela(e));
+      if (b) { await clicar(b); if (await waitFor(mapaAberto, 1500)) return true; }
+      await sleep(1500);
+    }
+    return false;
+  }
+
+  async function abrirAbaNpc() {
+    if (listaNpcAberta()) return 'ok';
+    // "NPCs" exato; se não achar, o menor elemento que contenha NPCS (ícone + texto)
+    let aba = porTexto(/^NPCS?$/)[0];
+    if (!aba) aba = porTexto(/(^|\W)NPCS(\W|$)/).filter(e => txt(e).length <= 12)[0];
+    if (!aba) return 'botão NPCs não encontrado';
+    for (let i = 0; i < 3; i++) {
+      await clicar(aba);
+      if (await waitFor(listaNpcAberta, cfg.timeoutLista / 2)) return 'ok';
+      const b = clicavel(aba);
+      if (!temReal() && b.click) b.click(); // 2ª forma de clicar (só no modo simulado)
+      if (await waitFor(listaNpcAberta, 1500)) return 'ok';
+    }
+    return 'cliquei em NPCs mas a lista não foi reconhecida';
+  }
+
+  /** Lê os cards da lista (cada card tem um "Nv. XX"). */
+  function lerCards() {
+    const cards = [];
+    for (const nv of porTexto(/^NV\. ?\d+$/, { soNaTela: false })) {
+      let card = nv;
+      while (card.parentElement && (txt(card.parentElement).match(/NV\. ?\d+/g) || []).length === 1) {
+        card = card.parentElement;
+      }
+      const linhas = (card.innerText || '').split('\n').map(s => s.trim()).filter(Boolean)
+        .filter(l => !/^(nv\.?\s*\d+|desafiar|bloqueado|vencido|dispon[ií]vel)/i.test(l));
+      const nome = norm(linhas[0] || '');
+      if (!nome) continue;
+      const t = txt(card);
+      const local = norm(linhas[1] || '');
+      cards.push({ el: card, nome, local, chave: nome + '|' + local, disponivel: /DESAFIAR/.test(t) && !/BLOQUEADO/.test(t) });
+    }
+    return cards;
+  }
+
+  function scrollPai(el) {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const oy = getComputedStyle(p).overflowY;
+      if (/(auto|scroll|overlay)/.test(oy) && p.scrollHeight > p.clientHeight + 5) return p;
+    }
+    return null;
+  }
+
+  // posição da lista onde o último NPC foi achado: a próxima busca começa dali
+  // (os de cima já foram feitos/pulados), em vez de descer a lista inteira de novo
+  let ultimoScroll = 0;
+  const serve = (c) => c.disponivel && !puladas.has(c.chave) && !(c.local && locaisBloqueados.has(c.local));
+
+  async function proximoNpc() {
+    const cards = lerCards();
+    if (!cards.length) return null;
+    // algum NPC disponível já carregado na lista? pega direto, sem rolar nada
+    const direto = cards.find(serve);
+    if (direto) return direto;
+    const sc = scrollPai(cards[0].el);
+
+    const partidas = sc && ultimoScroll > 0 ? [ultimoScroll, 0] : [0];
+    for (const inicio of partidas) {
+      if (sc) { sc.scrollTop = inicio; await pausa(0.6); }
+      const vistos = new Set();
+      for (let i = 0; i < 400; i++) {
+        for (const c of lerCards()) {
+          if (vistos.has(c.chave)) continue;
+          vistos.add(c.chave);
+          if (serve(c)) {
+            if (sc) ultimoScroll = Math.max(0, sc.scrollTop - sc.clientHeight / 2);
+            return c;
+          }
+        }
+        if (!sc) break;
+        const antes = sc.scrollTop;
+        sc.scrollTop += Math.max(60, sc.clientHeight * 0.8);
+        await pausa(0.5);
+        if (Math.abs(sc.scrollTop - antes) < 2) break; // chegou ao fim
+      }
+    }
+    ultimoScroll = 0;
+    return null;
+  }
+
+  async function teleportar(card) {
+    card.el.scrollIntoView({ block: 'center' });
+    await pausa(0.4);
+    await clicar(card.el);
+    const btn = await waitFor(() => {
+      const b = porTexto(/^TELEPORTAR ATE LA$/)[0];
+      if (!b) return null;
+      let p = b;
+      for (let i = 0; i < 8 && p; i++, p = p.parentElement) if (txt(p).includes(card.nome)) return b;
+      return null;
+    }, cfg.timeoutLista);
+    if (!btn) return 'detalhe não abriu';
+    await pausa();
+    if (desabilitado(btn)) return 'bloqueado';
+    await clicar(btn);
+    const ok = await waitFor(() => !mapaAberto() || porTexto(/VOCE ESTA DIANTE DE/).length, cfg.timeoutTeleporte);
+    if (!ok) return 'teleporte não aconteceu';
+    await pausa(2);
+    return null;
+  }
+
+  /* -------- desafio (ícone azul de espadas) -------- */
+  const barraMsg = () => { const e = porTexto(/VOCE (ESTA DIANTE DE|FOI AO)/)[0]; return e ? txt(e) : ''; };
+  const sinaisBatalha = () => porTexto(exato(cfg.sinaisBatalha)).length > 0;
+
+  function assinatura(el) {
+    return {
+      tag: el.tagName,
+      cls: [...el.classList].filter(c => !/(active|hover|focus|\d{4,})/i.test(c)).slice(0, 4),
+      src: (el.getAttribute('src') || '').split('/').pop().split('?')[0],
+      title: el.getAttribute('title'), alt: el.getAttribute('alt'), aria: el.getAttribute('aria-label'),
+    };
+  }
+  function bateAssinatura(el, s) {
+    if (el.tagName !== s.tag) return false;
+    if (!s.cls.every(c => el.classList.contains(c))) return false;
+    if (s.src && !(el.getAttribute('src') || '').includes(s.src)) return false;
+    for (const k of ['title', 'alt']) if (s[k] && el.getAttribute(k) !== s[k]) return false;
+    if (s.aria && el.getAttribute('aria-label') !== s.aria) return false;
+    return true;
+  }
+  const maisPertoDoCentro = (els) => {
+    const cx = innerWidth / 2, cy = innerHeight / 2;
+    return els.sort((a, b) => {
+      const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+      return Math.hypot(ra.x + ra.width / 2 - cx, ra.y + ra.height / 2 - cy) -
+             Math.hypot(rb.x + rb.width / 2 - cx, rb.y + rb.height / 2 - cy);
+    })[0];
+  };
+
+  /* ---- localizar o ícone azul (em HTML ou desenhado no canvas) ---- */
+  const DY_PADRAO = 1.6; // NPC fica ~1,6x a altura do ícone abaixo do centro do ícone
+
+  function iconeHeuristico() {
+    const re = /sword|espad|battle|batalh|fight|desafi|duel/i;
+    const els = [...document.querySelectorAll('img,svg,div,span,i')].filter(e => {
+      if (e === host || e.closest('canvas')) return false;
+      const c = e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className;
+      const s = [c, e.getAttribute('src'), e.getAttribute('alt'), e.getAttribute('title'), e.getAttribute('aria-label')].join(' ');
+      return re.test(s) && naTela(e);
+    });
+    return maisPertoDoCentro(els) || null;
+  }
+
+  function iconeDom(sig) {
+    const els = [...document.getElementsByTagName(sig.tag)].filter(e => bateAssinatura(e, sig) && naTela(e));
+    return maisPertoDoCentro(els) || null;
+  }
+
+  /** Lê pixels do canvas do jogo (null se o navegador não deixar, ex.: WebGL). */
+  function pixelsCanvas(cv) {
+    try {
+      const off = document.createElement('canvas');
+      off.width = cv.width; off.height = cv.height;
+      const ctx = off.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(cv, 0, 0);
+      const d = ctx.getImageData(0, 0, off.width, off.height);
+      // tudo preto/transparente = não legível
+      let algo = false;
+      for (let i = 0; i < d.data.length; i += 4 * 997) if (d.data[i + 3] && (d.data[i] || d.data[i + 1] || d.data[i + 2])) { algo = true; break; }
+      return algo ? d : null;
+    } catch { return null; }
+  }
+  function corEm(cv, x, y) {
+    const d = pixelsCanvas(cv); if (!d) return null;
+    const r = cv.getBoundingClientRect(), s = cv.width / r.width;
+    const px = Math.round((x - r.left) * s), py = Math.round((y - r.top) * s);
+    const i = (py * d.width + px) * 4;
+    return [d.data[i], d.data[i + 1], d.data[i + 2]];
+  }
+  /** Procura no canvas manchas da cor do ícone; devolve o centro (em px de tela) da mais perto do centro. */
+  function iconeCanvas(cv, cor) {
+    const d = pixelsCanvas(cv); if (!d) return null;
+    const r = cv.getBoundingClientRect(), s = r.width / cv.width;
+    const passo = Math.max(1, Math.round(2 / s)), celula = Math.round(40 / s), tol = 28;
+    const grupos = new Map();
+    for (let y = 0; y < d.height; y += passo) for (let x = 0; x < d.width; x += passo) {
+      const i = (y * d.width + x) * 4;
+      if (Math.abs(d.data[i] - cor[0]) < tol && Math.abs(d.data[i + 1] - cor[1]) < tol && Math.abs(d.data[i + 2] - cor[2]) < tol) {
+        const k = ((x / celula) | 0) + ',' + ((y / celula) | 0);
+        const g = grupos.get(k) || { n: 0, sx: 0, sy: 0, minY: 1e9, maxY: 0 };
+        g.n++; g.sx += x; g.sy += y; g.minY = Math.min(g.minY, y); g.maxY = Math.max(g.maxY, y);
+        grupos.set(k, g);
+      }
+    }
+    const cx = innerWidth / 2, cy = innerHeight / 2;
+    let melhor = null;
+    for (const g of grupos.values()) {
+      if (g.n < 15) continue;
+      const x = r.left + (g.sx / g.n) * s, y = r.top + (g.sy / g.n) * s;
+      const dist = Math.hypot(x - cx, y - cy);
+      if (!melhor || dist < melhor.dist) melhor = { x, y, h: Math.max(16, (g.maxY - g.minY) * s), dist };
+    }
+    return melhor;
+  }
+
+  /** Clica no NPC: acha o ícone e clica abaixo dele (escala pelo tamanho do ícone = responsivo). */
+  async function clicarNpcAbaixoDoIcone(icone, fatorDy = 1) {
+    const a = cfg.alvoEnsinado && cfg.alvoEnsinado.v === 2 ? cfg.alvoEnsinado : null;
+    const dx = a ? a.npc.dx : 0, dy = (a ? a.npc.dy : DY_PADRAO) * fatorDy;
+    const x = icone.x + dx * icone.h, y = icone.y + dy * icone.h;
+    await clickAt(x, y);
+    return true;
+  }
+
+  function localizarIcone() {
+    const a = cfg.alvoEnsinado && cfg.alvoEnsinado.v === 2 ? cfg.alvoEnsinado : null;
+    let el = null;
+    if (a && a.icone.tipo === 'dom') el = iconeDom(a.icone.sig);
+    if (!el && !(a && a.icone.tipo === 'canvas')) el = iconeHeuristico();
+    if (el) { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height }; }
+    if (a && a.icone.tipo === 'canvas') {
+      const cv = document.querySelector('canvas');
+      if (cv && a.icone.cor) {
+        const m = iconeCanvas(cv, a.icone.cor); if (m) return m;
+        if (pixelsCanvas(cv)) return null; // dá pra ler a tela e NÃO tem ícone azul
+      }
+      // último recurso (tela ilegível): posição relativa ao centro gravada no ensino
+      return { x: innerWidth / 2 + a.icone.rx, y: innerHeight / 2 + a.icone.ry, h: a.icone.h };
+    }
+    return null;
+  }
+
+  function estrategiasDesafio() {
+    const est = [];
+    for (const f of [1, 0.75, 1.3]) {
+      est.push(['clicar no NPC (abaixo do ícone' + (f === 1 ? '' : ' ×' + f) + ')', async () => {
+        if (mapaAberto()) return false;
+        const ic = localizarIcone(); if (!ic) return false;
+        return clicarNpcAbaixoDoIcone(ic, f);
+      }]);
+    }
+    est.push(['botão de texto', async () => {
+      const el = porTexto(exato(cfg.botoesDesafio)).filter(e => !desabilitado(e))[0];
+      if (!el) return false; await clicar(el); return true;
+    }]);
+    for (const k of cfg.teclasInteragir) est.push(['tecla ' + k, async () => { await tecla(k); return true; }]);
+    return est;
+  }
+
+  const janelaDesafio = () => porTexto(cfg.tituloDesafio).length > 0;
+  const janelaResultado = () => porTexto(cfg.tituloResultado).length > 0;
+  const emBatalha = () => sinaisBatalha() || janelaResultado();
+
+  /** Na janela "Desafio de Batalha", clica em LUTAR (nunca em "Agora não"). */
+  async function clicarLutar() {
+    const btn = await waitFor(() => porTexto(exato(cfg.botaoLutar)).filter(e => !desabilitado(e))[0], 4000);
+    if (!btn) return false;
+    await pausa();
+    await clicar(btn);
+    return !!(await waitFor(emBatalha, 10000));
+  }
+
+  // NPC que exige insígnia: "FULANO: Volte quando tiver a insígnia 6!"
+  // (só conta se a mensagem for DESTE NPC — a barra guarda a última mensagem)
+  let npcAtual = '';
+  const pedeInsignia = () => porTexto(/VOLTE QUANDO TIVER/)
+    .some(e => !npcAtual || txt(e).includes(npcAtual) || txt(e.parentElement || e).includes(npcAtual));
+
+  /** Retorna 'ok' | 'insignia' | 'sem-icone' | 'falhou'. */
+  async function desafiar(nome = '') {
+    npcAtual = nome;
+    if (janelaDesafio()) return (await clicarLutar()) ? 'ok' : 'falhou';
+    if (emBatalha()) return 'ok';
+    if (pedeInsignia()) return 'insignia';
+    // espera o ícone azul aparecer (até 3 s); se não aparecer, o NPC não está desafiável
+    const temIcone = await waitFor(() => !mapaAberto() && localizarIcone(), 3000);
+    if (!temIcone) return pedeInsignia() ? 'insignia' : 'sem-icone';
+    const abriu = () => janelaDesafio() || emBatalha() || pedeInsignia();
+    for (const [nome, fn] of estrategiasDesafio()) {
+      checkRun();
+      if (!(await fn())) continue;
+      log('tentando desafiar: ' + nome);
+      if (await waitFor(abriu, cfg.timeoutInicioBatalha)) {
+        if (janelaDesafio()) { log('janela de desafio → LUTAR'); return (await clicarLutar()) ? 'ok' : 'falhou'; }
+        if (emBatalha()) return 'ok';
+        return 'insignia';
+      }
+    }
+    return 'falhou';
+  }
+
+  /** Batalha é automática: só espera a janela "Resultado da Batalha" e clica em CONTINUAR. */
+  async function esperarFimBatalha() {
+    const fim = Date.now() + cfg.batalhaMax;
+    let semSinal = 0;
+    while (Date.now() < fim) {
+      checkRun();
+      if (janelaResultado()) {
+        const b = porTexto(exato(cfg.botoesFimBatalha)).filter(e => !desabilitado(e))[0];
+        if (b) {
+          const r = porTexto(/^(VITORIA|DERROTA|EMPATE)!?$/)[0];
+          log('resultado: ' + (r ? txt(r) : '?') + ' → CONTINUAR');
+          await pausa();
+          await clicar(b);
+          await waitFor(() => !janelaResultado(), 5000);
+          return;
+        }
+      }
+      // segurança: se a batalha sumiu sem tela de resultado por um tempo, segue em frente
+      semSinal = sinaisBatalha() ? 0 : semSinal + 500;
+      if (semSinal >= 8000) return;
+      await sleep(500);
+    }
+  }
+
+  /* ============================ LOOP ============================ */
+  async function loop() {
+    log('iniciado');
+    while (running) {
+      // se iniciou no meio de uma batalha / resultado, termina ela primeiro
+      if (emBatalha()) { log('batalha em andamento, aguardando…'); await esperarFimBatalha(); await pausa(); }
+      if (!(await abrirMapa(cfg.batalhaMax))) { log('não consegui abrir o mapa'); break; }
+      await pausa();
+      const aba = await abrirAbaNpc();
+      if (aba !== 'ok') {
+        log(aba);
+        console.log('[RotaNPC] textos com "NPC":', porTexto(/NPC/).map(e => txt(e)).slice(0, 10),
+          '| com "FALTAM":', porTexto(/FALTAM/, { soNaTela: false }).map(e => txt(e)).slice(0, 5));
+        await sleep(2000); continue;
+      }
+      await pausa();
+
+      const cont = lerContador();
+      if (cont) {
+        if (ultimoContador && cont.feitos > ultimoContador.feitos) stats.vencidos += cont.feitos - ultimoContador.feitos;
+        ultimoContador = cont;
+      }
+
+      const npc = await proximoNpc();
+      if (!npc) { log('nenhum NPC disponível — terminou!'); break; }
+
+      if (ultimoNpc === npc.chave) {
+        const n = (tentativas.get(npc.chave) || 0) + 1;
+        tentativas.set(npc.chave, n);
+        if (n >= cfg.maxTentativas) { puladas.set(npc.chave, 'não venceu após ' + n + ' tentativas'); log('pulando ' + npc.nome); continue; }
+      }
+      ultimoNpc = npc.chave;
+      stats.tentados++;
+      log('→ ' + npc.nome);
+
+      const erro = await teleportar(npc);
+      if (erro) { puladas.set(npc.chave, erro); log(npc.nome + ': ' + erro); continue; }
+
+      const res = await desafiar(npc.nome);
+      if (res === 'insignia') {
+        // pula o lugar inteiro: os outros NPCs dali também pedem a insígnia
+        if (npc.local) locaisBloqueados.add(npc.local);
+        puladas.set(npc.chave, 'precisa de insígnia');
+        log(`${npc.nome}: precisa de insígnia → pulando todos de ${npc.local || 'este lugar'}`);
+        await pausa();
+        continue;
+      }
+      if (res === 'sem-icone') {
+        puladas.set(npc.chave, 'sem ícone azul');
+        log(npc.nome + ': sem ícone azul → pulando');
+        await pausa();
+        continue;
+      }
+      if (res !== 'ok') {
+        log('não consegui iniciar a batalha (se repetir, use ♻ Limpar e 🎯 Ensinar)');
+        await sleep(1000);
+        continue;
+      }
+      log('batalhando…');
+      await esperarFimBatalha();
+      await pausa(2);
+    }
+    running = false;
+    render();
+  }
+
+  async function start() {
+    if (running) return;
+    running = true; ultimoNpc = null; render();
+    try { await loop(); }
+    catch (e) { if (!(e instanceof Parado)) { console.error('[RotaNPC]', e); log('erro: ' + e.message); } }
+    finally { running = false; render(); }
+  }
+  const stop = () => { running = false; log('parado'); render(); };
+
+  /* ============================ ENSINAR ============================ */
+  /**
+   * Ensino em 2 cliques (os cliques NÃO chegam ao jogo):
+   *   1) no ícone azul de espadas  -> aprende como achar o ícone
+   *   2) no corpo do NPC           -> aprende onde o NPC fica em relação ao ícone
+   * A distância é guardada em "alturas do ícone", então vale para qualquer tamanho de tela/zoom.
+   */
+  function ensinar() {
+    log('1/2: clique no ÍCONE azul de espadas');
+    let icone = null;
+    const bloquear = (ev) => {
+      if (ev.composedPath().includes(host)) return;
+      ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation();
+    };
+    const tipos = ['pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend'];
+    const handler = (ev) => {
+      if (ev.composedPath().includes(host)) return;
+      bloquear(ev);
+      if (!icone) {
+        let el = ev.target;
+        if (el.tagName === 'CANVAS') {
+          const cor = corEm(el, ev.clientX, ev.clientY);
+          icone = { tipo: 'canvas', cor, x: ev.clientX, y: ev.clientY, h: 32,
+            rx: ev.clientX - innerWidth / 2, ry: ev.clientY - innerHeight / 2 };
+          if (cor) {
+            const m = iconeCanvas(el, cor);
+            if (m && Math.hypot(m.x - ev.clientX, m.y - ev.clientY) < 40) { icone.x = m.x; icone.y = m.y; icone.h = m.h; }
+          }
+          log(cor ? 'ícone no canvas (cor ' + cor.join(',') + ')' : 'ícone no canvas (sem leitura de cor)');
+        } else {
+          while (el.parentElement && el.getBoundingClientRect().height < 14) el = el.parentElement;
+          const r = el.getBoundingClientRect();
+          icone = { tipo: 'dom', sig: assinatura(el), x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height };
+          console.log('[RotaNPC] ícone:', el, el.outerHTML.slice(0, 400));
+          log('ícone: <' + el.tagName.toLowerCase() + '>');
+        }
+        log('2/2: agora clique no CORPO do NPC');
+        return;
+      }
+      window.removeEventListener('pointerdown', handler, true);
+      setTimeout(() => tipos.forEach(t => window.removeEventListener(t, bloquear, true)), 400);
+      const npc = { dx: (ev.clientX - icone.x) / icone.h, dy: (ev.clientY - icone.y) / icone.h };
+      const { x, y, ...iconeSalvo } = icone;
+      cfg.alvoEnsinado = { v: 2, icone: iconeSalvo, npc };
+      saveCfg();
+      log(`aprendido! NPC a ${npc.dy.toFixed(2)}× a altura do ícone abaixo dele. Pode iniciar (F8).`);
+    };
+    window.addEventListener('pointerdown', handler, true);
+    tipos.forEach(t => window.addEventListener(t, bloquear, true));
+  }
+
+  /* ============================ PAINEL ============================ */
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;z-index:2147483647;right:12px;bottom:12px;';
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.innerHTML = `
+    <style>
+      .p{font:clamp(11px,0.75vw,13px)/1.35 system-ui,sans-serif;color:#e8eefc;background:#141c2ecc;
+         border:1px solid #3a5a9a;border-radius:10px;padding:8px;width:min(260px,80vw);backdrop-filter:blur(4px);
+         box-shadow:0 4px 18px #0008}
+      .h{display:flex;justify-content:space-between;align-items:center;font-weight:700;margin-bottom:6px;cursor:move;user-select:none}
+      .row{display:flex;gap:4px;flex-wrap:wrap}
+      button{flex:1;font:inherit;color:#fff;background:#2d5bd6;border:0;border-radius:6px;padding:5px 6px;cursor:pointer}
+      button.s{background:#c2364a} button.g{background:#334}
+      .st{margin-top:6px;opacity:.85}
+      .log{margin-top:6px;max-height:110px;overflow:auto;font-size:.9em;opacity:.8;white-space:pre-wrap}
+      .min .body{display:none}
+    </style>
+    <div class="p">
+      <div class="h"><span>⚔ Rota NPC</span><button class="g" id="min" style="flex:0">–</button></div>
+      <div class="body">
+        <div class="row"><button id="go">▶ Iniciar (F8)</button></div>
+        <div class="row" style="margin-top:4px">
+          <button class="g" id="teach">🎯 Ensinar</button>
+          <button class="g" id="reset">♻ Limpar</button>
+        </div>
+        <div class="row" style="margin-top:4px">
+          <button class="g" id="vel" title="Clique para trocar a velocidade"></button>
+        </div>
+        <div class="st" id="st"></div>
+        <div class="log" id="log"></div>
+      </div>
+    </div>`;
+  const $ = (id) => shadow.getElementById(id);
+  const logs = [];
+  function log(m) {
+    const t = new Date().toLocaleTimeString().slice(0, 8);
+    logs.unshift(t + ' ' + m); logs.length = Math.min(logs.length, 40);
+    console.log('[RotaNPC]', m);
+    render();
+  }
+  function render() {
+    if (!$('go')) return;
+    $('go').textContent = running ? '■ Parar (F8)' : '▶ Iniciar (F8)';
+    $('go').className = running ? 's' : '';
+    $('vel').textContent = 'Velocidade: ' + vel().nome;
+    const c = ultimoContador ? ` · ${ultimoContador.feitos}/${ultimoContador.total}` : '';
+    const a = cfg.alvoEnsinado && cfg.alvoEnsinado.v === 2 ? 'NPC ensinado ✔' : 'não ensinado (use 🎯)';
+    $('st').textContent = `Vencidos: ${stats.vencidos}${c} · pulados: ${puladas.size} · ${a}`;
+    $('log').textContent = logs.join('\n');
+  }
+  $('go').onclick = () => (running ? stop() : start());
+  $('teach').onclick = ensinar;
+  $('vel').onclick = () => {
+    const ordem = Object.keys(VELOCIDADES);
+    cfg.velocidade = ordem[(ordem.indexOf(cfg.velocidade) + 1) % ordem.length];
+    saveCfg(); log('velocidade: ' + vel().nome);
+  };
+  $('reset').onclick = () => {
+    puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); cfg.alvoEnsinado = null; saveCfg(); log('lista de pulados e ícone limpos');
+  };
+  $('min').onclick = () => shadow.querySelector('.p').classList.toggle('min');
+
+  // arrastar o painel
+  (() => {
+    let dx, dy, drag = false;
+    shadow.querySelector('.h').addEventListener('pointerdown', (e) => {
+      if (e.target.id === 'min') return;
+      drag = true; const r = host.getBoundingClientRect(); dx = e.clientX - r.left; dy = e.clientY - r.top;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      host.style.left = Math.max(0, Math.min(innerWidth - 60, e.clientX - dx)) + 'px';
+      host.style.top = Math.max(0, Math.min(innerHeight - 30, e.clientY - dy)) + 'px';
+      host.style.right = host.style.bottom = 'auto';
+    });
+    window.addEventListener('pointerup', () => { drag = false; });
+  })();
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'F8' && e.isTrusted) { e.preventDefault(); running ? stop() : start(); }
+  }, true);
+
+  document.body.appendChild(host);
+  render();
+  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats };
+})();

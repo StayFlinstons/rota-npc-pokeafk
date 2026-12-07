@@ -1,0 +1,2 @@
+# guarda os arquivos exatamente como são (o atualizador confere o hash byte a byte)
+* -text

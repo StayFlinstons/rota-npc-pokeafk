@@ -1,0 +1,10 @@
+{
+  "versao": "1.0.0",
+  "notas": "Primeira versão no GitHub",
+  "arquivos": {
+    "rota_npc.py": "badd363715ab18258d937042be12be42f701b94f04401d35b0e3565656fed22e",
+    "pokeafk-rota-npc.user.js": "6ae8370f452b674e747af7f87abc4bf775eb422b2867f6bb5d4d7556ab600e61",
+    "atualizar.py": "e38f696f75e85d3ccd3062e376b9c5121914bf28558616d39ac35bca49445d19",
+    "LEIA-ME.txt": "5088f74f4a512587e2398c316e41db78291ce724c3d2ee91b878e16af16f9a22"
+  }
+}

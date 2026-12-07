@@ -1,0 +1,130 @@
+﻿===========================================================
+            ROTA DE NPC AUTOMÁTICA - POKEAFK
+===========================================================
+
+O QUE FAZ
+---------
+Faz a rota de NPCs do dia sozinho:
+  abre o mapa > aba NPCs > escolhe um NPC com "Desafiar" >
+  Teleportar até lá > clica no NPC > LUTAR > espera a batalha >
+  CONTINUAR > próximo NPC... até acabar os NPCs disponíveis.
+
+- Funciona em qualquer tamanho de monitor/resolução.
+- NÃO usa o seu mouse: os cliques vão direto pra janela do jogo,
+  então você pode usar outras coisas no PC enquanto roda.
+
+
+O QUE VOCÊ PRECISA
+------------------
+1) Um destes navegadores: BRAVE, CHROME ou EDGE
+   (o Edge já vem no Windows, então quase todo mundo tem).
+   Se tiver mais de um, o macro usa nesta ordem:
+   Brave > Chrome > Edge.
+   Quer outro? Use o ESCOLHER-NAVEGADOR.bat (veja mais abaixo).
+2) PYTHON instalado (https://www.python.org/downloads/)
+   >>> IMPORTANTE: na instalação do Python, MARQUE a caixinha
+       "Add Python to PATH" (fica embaixo na primeira tela).
+
+
+INSTALAÇÃO (só na primeira vez)
+-------------------------------
+1) Extraia o .zip numa pasta (ex.: Área de Trabalho\RotaNPC).
+   Não rode de dentro do .zip!
+
+2) Dê dois cliques em  1-INSTALAR.bat
+   (instala o que o programa precisa; espere terminar)
+
+   (Opcional) Quer escolher o navegador? Rode agora o
+   ESCOLHER-NAVEGADOR.bat (explicado mais abaixo).
+
+3) Dê dois cliques em  2-LOGIN.bat
+   - Abre uma janela do navegador no PokeAFK.
+   - Faça login na sua conta normalmente.
+   - Depois FECHE essa janela.
+   (O login fica salvo. Essa janela usa um perfil separado do seu
+    navegador normal: seus favoritos/senhas não são mexidos, e os
+    dois podem ficar abertos ao mesmo tempo.)
+
+
+COMO USAR (todo dia)
+--------------------
+1) Dê dois cliques em  3-INICIAR.bat
+   - Abre o navegador já logado no jogo.
+   - Aparece o painel "⚔ Rota NPC" no canto inferior direito.
+   - NÃO feche a janela preta enquanto estiver usando.
+
+2) ENSINAR (só na primeira vez):
+   a) Abra o mapa (M) > NPCs > escolha um NPC com "Desafiar"
+      > "Teleportar até lá".
+   b) Com o ícone AZUL de espadinhas em cima do NPC, clique em
+      "🎯 Ensinar" no painel.
+   c) Clique no ÍCONE AZUL de espadas.
+   d) Clique no CORPO do NPC (o bonequinho).
+   O painel mostra "NPC ensinado ✔". Pronto, não precisa mais.
+
+3) Aperte F8 (ou "▶ Iniciar") para começar.
+   Aperte F8 de novo para pausar.
+
+4) Para encerrar, é só fechar a janela do navegador.
+
+
+ATUALIZAÇÃO AUTOMÁTICA
+----------------------
+Toda vez que você abre pelo 3-INICIAR.bat, antes de abrir o jogo
+ele confere no GitHub se tem versão nova e baixa sozinho.
+Na janela preta aparece "[atualizador] ...". Sem internet, ele
+só abre com a versão que você já tem.
+Página do macro: https://github.com/StayFlinstons/rota-npc-pokeafk
+
+
+DICAS
+-----
+- VELOCIDADE: clique no botão "Velocidade" do painel para trocar
+  entre 🐢 Normal, 🐇 Rápida (padrão) e ⚡ Turbo. A escolha fica
+  salva. Se no Turbo ele começar a errar cliques (PC mais lento),
+  volte pra Rápida ou Normal. A batalha em si não acelera (é o
+  tempo do jogo).
+- Não clique no jogo enquanto o macro roda (pause com F8 antes).
+- Deixe a janela do jogo visível (não minimize): o navegador
+  deixa abas escondidas mais lentas e o macro pode se perder.
+- "♻ Limpar" apaga o que foi ensinado e a lista de NPCs pulados.
+- O log no painel mostra o que ele está fazendo.
+- NPCs bloqueados (sem insígnia) ou que você não conseguiu vencer
+  2 vezes são pulados automaticamente.
+
+
+PROBLEMAS COMUNS
+----------------
+- "Python não encontrado": reinstale o Python marcando
+  "Add Python to PATH".
+- O jogo abriu deslogado: rode o 2-LOGIN.bat de novo.
+- "Não foi possível fazer o login" do Google: faça o login SEMPRE
+  pelo 2-LOGIN.bat, nunca pela janela do 3-INICIAR.bat.
+- Clica no lugar errado / não abre o "Desafio de Batalha":
+  clique em "♻ Limpar" e faça o ENSINAR de novo.
+- "Nenhum navegador encontrado": o Brave/Chrome/Edge tem que
+  estar instalado no local padrão (C:\Program Files\...).
+
+
+QUERO USAR UM NAVEGADOR ESPECÍFICO
+----------------------------------
+Ex.: você usa o Brave pra tudo, mas o jogo trava nele e quer
+rodar o macro no Chrome.
+
+1) Dê dois cliques em  ESCOLHER-NAVEGADOR.bat
+2) Ele lista os navegadores instalados. Digite o número
+   (ex.: o do Chrome) e aperte Enter.
+   A escolha fica salva: o 2-LOGIN e o 3-INICIAR passam a usar
+   sempre esse navegador. (Opção 0 = volta pro automático.)
+3) Rode o 2-LOGIN.bat de novo e faça o ENSINAR de novo
+   (cada navegador tem seu próprio login e seu próprio ENSINAR).
+
+Faça isso ANTES do 2-LOGIN se já souber qual quer usar.
+
+
+AVISO
+-----
+Use por sua conta e risco. O jogo pode não permitir macros e a
+sua conta pode ser punida. Se o jogo mudar os textos dos botões
+("Teleportar até lá", "Lutar", "Continuar"...), o macro pode parar
+de funcionar até ser atualizado.
