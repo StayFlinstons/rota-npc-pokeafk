@@ -68,6 +68,27 @@ COMO USAR (todo dia)
 4) Para encerrar, é só fechar a janela do navegador.
 
 
+VÁRIAS CONTAS (até 5)
+---------------------
+Use o CONTAS.bat (dois cliques). Aparece um menu:
+   1-5) abre aquela conta
+   T)   abre TODAS as contas configuradas de uma vez
+   L)   faz o login de uma conta (1ª vez de cada conta)
+   S)   sair
+
+- A conta que você já usava (3-INICIAR.bat) é a CONTA 1.
+- Conta nova: escolha L, digite o número (ex.: 2), faça o login
+  com a outra conta do jogo e FECHE a janela. Depois abra a conta
+  e faça o ENSINAR nela (cada conta tem o seu).
+- Cada conta abre em uma janela do jogo + uma janela preta própria.
+  O painel mostra "Rota NPC · Conta X" pra você saber qual é qual.
+- Em cada janela do jogo aperte F8 para iniciar.
+- As janelas podem ficar uma atrás da outra: o macro continua
+  rodando mesmo sem estar na frente.
+- Cada conta abre um navegador inteiro: em PC fraco, 2 ou 3
+  contas juntas podem deixar tudo lento.
+
+
 ATUALIZAÇÃO AUTOMÁTICA
 ----------------------
 Toda vez que você abre pelo 3-INICIAR.bat, antes de abrir o jogo

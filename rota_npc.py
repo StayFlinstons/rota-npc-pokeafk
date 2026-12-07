@@ -12,6 +12,9 @@ Uso:
   python rota_npc.py chrome          -> força um navegador (brave / chrome / edge)
   python rota_npc.py login chrome
   python rota_npc.py escolher        -> menu para escolher e salvar o navegador
+  python rota_npc.py conta 2         -> abre a conta 2 (até 5 contas; padrão = conta 1)
+  python rota_npc.py login conta 2   -> login da conta 2
+  python rota_npc.py menu            -> menu das contas (CONTAS.bat)
 """
 import asyncio
 import os
@@ -119,27 +122,44 @@ def achar_navegador(forcado=None):
     sys.exit("Nenhum navegador encontrado. Instale o Brave, o Chrome ou o Edge.")
 
 
-def pasta_perfil(nome):
-    # cada navegador tem seu perfil (login e "Ensinar" ficam separados)
-    p = BASE_PERFIL / f"perfil-{nome}"
+MAX_CONTAS = 5
+
+# Deixa a janela rodando mesmo atrás de outras janelas / minimizada
+# (senão o navegador "congela" a aba para economizar e o macro para).
+ARGS_SEM_CONGELAR = [
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows",
+]
+
+
+def caminho_perfil(nome, conta=1):
+    # cada navegador e cada conta tem seu perfil (login, "Ensinar" e velocidade separados).
+    # A conta 1 usa o perfil de sempre, então quem já usava não perde o login.
+    return BASE_PERFIL / (f"perfil-{nome}" if conta == 1 else f"perfil-{nome}-conta{conta}")
+
+
+def pasta_perfil(nome, conta=1):
+    p = caminho_perfil(nome, conta)
     p.mkdir(parents=True, exist_ok=True)
     return p
 
 
-async def main(forcado=None):
+async def main(forcado=None, conta=1):
     if not SCRIPT_JS.exists():
         sys.exit(f"Não achei {SCRIPT_JS.name} na mesma pasta deste arquivo.")
     codigo = SCRIPT_JS.read_text(encoding="utf-8")
     # roda o script só depois que a página tiver <body>
     injetar = (
+        f"window.__rotaConta = {int(conta)};\n"
         "(() => { const run = () => {\n" + codigo + "\n};"
         " if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);"
         " else run(); })();"
     )
 
     nome, exe = achar_navegador(forcado)
-    perfil = pasta_perfil(nome)
-    print(f"Usando: {NOMES[nome]}")
+    perfil = pasta_perfil(nome, conta)
+    print(f"Usando: {NOMES[nome]} · Conta {conta}")
 
     async with async_playwright() as p:
         ctx = await p.chromium.launch_persistent_context(
@@ -147,7 +167,7 @@ async def main(forcado=None):
             executable_path=exe,
             headless=False,
             no_viewport=True,  # usa o tamanho real da janela (responsivo)
-            args=["--start-maximized"],
+            args=["--start-maximized", *ARGS_SEM_CONGELAR],
         )
 
         async def preparar(page):
@@ -176,28 +196,95 @@ async def main(forcado=None):
         await fechado.wait()
 
 
-def login(forcado=None):
+def login(forcado=None, conta=1):
     """Abre o navegador NORMAL (sem automação) no mesmo perfil, só para fazer login.
     O Google não aceita login em navegador automatizado; depois de logado aqui,
     o macro reaproveita a sessão salva."""
     nome, exe = achar_navegador(forcado)
-    perfil = pasta_perfil(nome)
-    print(f"Usando: {NOMES[nome]}")
-    print(f"Faça login no PokeAFK nessa janela e depois FECHE o {NOMES[nome]}.")
+    perfil = pasta_perfil(nome, conta)
+    print(f"Usando: {NOMES[nome]} · Conta {conta}")
+    print(f"Faça login no PokeAFK (com a conta {conta}) nessa janela e depois FECHE o {NOMES[nome]}.")
     subprocess.Popen([exe, f"--user-data-dir={perfil}", "--no-first-run",
                       "--no-default-browser-check", URL]).wait()
     print("Pronto! Agora é só iniciar o macro.")
 
 
+def abrir_em_janela(conta, forcado=None):
+    """Abre o macro de uma conta numa janela preta própria (cada conta roda sozinha)."""
+    script = Path(__file__).resolve()
+    extra = f" {forcado}" if forcado else ""
+    # janela com título "Rota NPC - Conta N"; se der erro, ela fica aberta (pause) para dar pra ler
+    cmd = (f'cmd /c "title Rota NPC - Conta {conta} & "{sys.executable}" "{script}" conta {conta}{extra}'
+           f' || pause"')
+    subprocess.Popen(cmd, cwd=str(PASTA), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+
+
+def menu(forcado=None):
+    """Menu das contas (CONTAS.bat)."""
+    nome, _ = achar_navegador(forcado)
+    while True:
+        usadas = [c for c in range(1, MAX_CONTAS + 1) if caminho_perfil(nome, c).exists()]
+        print("\n" + "=" * 46)
+        print(f"  ROTA NPC - CONTAS   (navegador: {NOMES[nome]})")
+        print("=" * 46)
+        for c in range(1, MAX_CONTAS + 1):
+            print(f"  {c}) Conta {c}" + ("   (já configurada)" if c in usadas else "   (nova: faça o login primeiro)"))
+        print()
+        print("  T) Abrir TODAS as contas configuradas")
+        print("  L) Fazer login numa conta")
+        print("  S) Sair")
+        try:
+            op = input("\nEscolha e aperte Enter: ").strip().lower().lstrip("﻿")
+        except EOFError:
+            return
+        if op in ("s", "sair", ""):
+            return
+        if op == "t":
+            if not usadas:
+                print("Nenhuma conta configurada ainda. Use L para fazer o login.")
+                continue
+            for c in usadas:
+                abrir_em_janela(c, forcado)
+            print(f"Abrindo contas: {', '.join(map(str, usadas))}. Em cada janela do jogo: F8 para iniciar.")
+        elif op == "l":
+            c = input(f"Login em qual conta (1-{MAX_CONTAS})? ").strip()
+            if c.isdigit() and 1 <= int(c) <= MAX_CONTAS:
+                login(forcado, int(c))
+            else:
+                print("Conta inválida.")
+        elif op.isdigit() and 1 <= int(op) <= MAX_CONTAS:
+            c = int(op)
+            if c not in usadas:
+                print(f"A conta {c} ainda não tem login. Use L e escolha {c}.")
+                continue
+            abrir_em_janela(c, forcado)
+            print(f"Abrindo a conta {c}. No jogo: F8 para iniciar.")
+        else:
+            print("Opção inválida.")
+
+
+def ler_conta(args):
+    """Aceita 'conta 2' ou 'conta2'. Padrão: 1."""
+    for i, a in enumerate(args):
+        if a.startswith("conta"):
+            n = a[5:] or (args[i + 1] if i + 1 < len(args) else "")
+            if n.isdigit() and 1 <= int(n) <= MAX_CONTAS:
+                return int(n)
+    return 1
+
+
 if __name__ == "__main__":
     args = [a.lower() for a in sys.argv[1:]]
     forcado = next((a for a in args if a in NAVEGADORES), None)
+    conta = ler_conta(args)
     try:
         if "escolher" in args:
             escolher()
+        elif "menu" in args:
+            menu(forcado)
         elif "login" in args:
-            login(forcado)
+            login(forcado, conta)
         else:
-            asyncio.run(main(forcado))
+            asyncio.run(main(forcado, conta))
     except KeyboardInterrupt:
         pass

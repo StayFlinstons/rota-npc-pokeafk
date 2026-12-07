@@ -723,7 +723,7 @@
       .min .body{display:none}
     </style>
     <div class="p">
-      <div class="h"><span>⚔ Rota NPC</span><button class="g" id="min" style="flex:0">–</button></div>
+      <div class="h"><span>⚔ Rota NPC${window.__rotaConta ? ' · Conta ' + window.__rotaConta : ''}</span><button class="g" id="min" style="flex:0">–</button></div>
       <div class="body">
         <div class="row"><button id="go">▶ Iniciar (F8)</button></div>
         <div class="row" style="margin-top:4px">

@@ -82,6 +82,8 @@ def main():
         destino = PASTA / nome
         if destino.exists() and sha(destino.read_bytes()) == hash_esperado:
             continue  # esse não mudou
+        if destino.suffix.lower() == ".bat" and destino.exists():
+            continue  # .bat que já existe pode estar rodando agora: só entrega .bat NOVOS
         dados = baixar(nome)
         if sha(dados) != hash_esperado:
             print(f"[atualizador] arquivo {nome} veio corrompido; atualização cancelada (tenta de novo depois).")

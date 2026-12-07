@@ -1,10 +1,11 @@
 {
-  "versao": "1.2.0",
-  "notas": "Reconhece derrota: pula o NPC, conta derrotas e para após 3 derrotas seguidas",
+  "versao": "1.3.0",
+  "notas": "Várias contas: use o CONTAS.bat (até 5 contas ao mesmo tempo)",
   "arquivos": {
-    "rota_npc.py": "badd363715ab18258d937042be12be42f701b94f04401d35b0e3565656fed22e",
-    "pokeafk-rota-npc.user.js": "9ca292b761dfd49d5a785fe423181ac7e45eb386c8bc2e31f482126c31d47648",
-    "atualizar.py": "e7999ce085cdeeb3b906d88761e8fefa75f0cc003a3d9f2186d53c1347c98400",
-    "LEIA-ME.txt": "5f1aa50b8c60113f5e178e033a064f0a8fe15d14043e2256de784a67427d7db3"
+    "rota_npc.py": "db7909e914a44170779e592f62ff27649a10d7c1199b96aebc07cf6517969e5c",
+    "pokeafk-rota-npc.user.js": "7d41bf04449bcb0084e5744675f3853490bb4907d14cd5aa3408362b10f3ece1",
+    "atualizar.py": "8c29d7ef2a2a61cde975282d754411c31457bbdca7e1ecc12518b8854103df1e",
+    "LEIA-ME.txt": "06ad65749a1b7bb1c1c546b7d9ad3b5f3505ca0e4e432dc956a84ae183927612",
+    "CONTAS.bat": "d5493309eb05910c002556d5b8353441a4e2ee86d976da160ff412b83ab1f5b0"
   }
 }
