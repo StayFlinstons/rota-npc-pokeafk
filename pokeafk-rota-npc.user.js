@@ -92,7 +92,8 @@
     return (h ? h + ':' + p(m) : m) + ':' + p(s % 60);
   };
   let derrotasSeguidas = 0;
-  let semIconeSeguidos = 0;
+  const lugaresSemIcone = new Set();  // lugares seguidos onde não achou o ícone
+  const semIconePorLocal = new Map(); // lugar -> nº de NPCs sem ícone
   const zerarRelogio = () => {
     relogio.acumulado = 0; relogio.desde = null; relogio.concluida = false;
     stats.vencidos = 0; stats.tentados = 0; stats.derrotas = 0; derrotasSeguidas = 0;
@@ -617,19 +618,27 @@
       }
       if (res === 'sem-icone') {
         puladas.set(npc.chave, 'sem ícone azul');
-        semIconeSeguidos++;
         log(npc.nome + ': sem ícone azul → pulando');
-        if (semIconeSeguidos >= 5) {
-          // vários seguidos = o macro é que não está enxergando o ícone (não os NPCs)
+        // 2 NPCs sem ícone no MESMO lugar = lugar bloqueado (ex.: falta insígnia): pula o lugar todo
+        const n = (semIconePorLocal.get(npc.local) || 0) + 1;
+        semIconePorLocal.set(npc.local, n);
+        if (npc.local && n >= 2 && !locaisBloqueados.has(npc.local)) {
+          locaisBloqueados.add(npc.local);
+          log(`${npc.local}: NPCs sem ícone (provavelmente falta insígnia) → pulando o lugar`);
+        }
+        // sem ícone em 5 LUGARES DIFERENTES seguidos = o macro é que não está enxergando o ícone
+        lugaresSemIcone.add(npc.local || npc.chave);
+        if (lugaresSemIcone.size >= 5) {
           for (const [k, motivo] of [...puladas]) if (motivo === 'sem ícone azul') puladas.delete(k);
-          semIconeSeguidos = 0;
-          log('⛔ Não achei o ícone azul em 5 NPCs seguidos. Faça o 🎯 Ensinar (ícone e depois o NPC) e aperte F8.');
+          for (const l of lugaresSemIcone) locaisBloqueados.delete(l);
+          lugaresSemIcone.clear(); semIconePorLocal.clear();
+          log('⛔ Não achei o ícone azul em 5 lugares diferentes seguidos. Faça o 🎯 Ensinar (ícone e depois o NPC) e aperte F8.');
           break;
         }
         await pausa();
         continue;
       }
-      semIconeSeguidos = 0;
+      lugaresSemIcone.clear(); // achou o ícone: o macro está enxergando normalmente
       if (res !== 'ok') {
         log('não consegui iniciar a batalha (se repetir, use ♻ Limpar e 🎯 Ensinar)');
         await sleep(1000);
@@ -787,7 +796,7 @@
     saveCfg(); log('velocidade: ' + vel().nome);
   };
   $('reset').onclick = () => {
-    puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); cfg.alvoEnsinado = null; saveCfg();
+    puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); lugaresSemIcone.clear(); semIconePorLocal.clear(); cfg.alvoEnsinado = null; saveCfg();
     if (!running) zerarRelogio();
     log('lista de pulados, ícone e cronômetro limpos');
   };
