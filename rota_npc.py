@@ -7,7 +7,7 @@ jogo. Os cliques são enviados pelo próprio navegador, então o jogo recebe com
 clique normal, e o SEU mouse fica livre.
 
 Uso:
-  python rota_npc.py                 -> abre o jogo com o macro
+  python rota_npc.py                 -> (3-INICIAR.bat) abre as contas configuradas; tecla = menu
   python rota_npc.py login           -> abre o navegador normal só para fazer login
   python rota_npc.py chrome          -> força um navegador (brave / chrome / edge)
   python rota_npc.py login chrome
@@ -263,6 +263,48 @@ def menu(forcado=None):
             print("Opção inválida.")
 
 
+def esperar_tecla(segundos):
+    """True se a pessoa apertar alguma tecla dentro do tempo (Windows)."""
+    try:
+        import msvcrt
+        import time
+    except ImportError:
+        return False
+    if not sys.stdin.isatty():
+        return False
+    for _ in range(64):  # descarta teclas que já estavam "sobrando" antes da contagem
+        if not msvcrt.kbhit():
+            break
+        msvcrt.getwch()
+    fim = time.time() + segundos
+    while time.time() < fim:
+        if msvcrt.kbhit():
+            msvcrt.getwch()
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def iniciar(forcado=None):
+    """3-INICIAR.bat: abre todas as contas configuradas depois de alguns segundos;
+    apertando uma tecla nesse tempo, abre o menu de contas."""
+    nome, _ = achar_navegador(forcado)
+    usadas = [c for c in range(1, MAX_CONTAS + 1) if caminho_perfil(nome, c).exists()] or [1]
+    desc = f"a Conta {usadas[0]}" if len(usadas) == 1 else "as contas " + ", ".join(map(str, usadas))
+    print(f"Abrindo {desc} em 4 segundos...")
+    print(">>> Aperte QUALQUER TECLA agora para abrir o MENU de contas (abrir outra conta, login de conta nova).")
+    if esperar_tecla(4):
+        menu(forcado)
+        return
+    if len(usadas) == 1:
+        asyncio.run(main(forcado, usadas[0]))  # uma conta: roda nesta mesma janela, como sempre
+        return
+    for c in usadas:
+        abrir_em_janela(c, forcado)
+    print(f"Contas {', '.join(map(str, usadas))} abertas (cada uma na sua janela). Em cada jogo: F8 para iniciar.")
+    menu(forcado)
+
+
 def ler_conta(args):
     """Aceita 'conta 2' ou 'conta2'. Padrão: 1."""
     for i, a in enumerate(args):
@@ -284,7 +326,9 @@ if __name__ == "__main__":
             menu(forcado)
         elif "login" in args:
             login(forcado, conta)
-        else:
+        elif any(a.startswith("conta") for a in args):
             asyncio.run(main(forcado, conta))
+        else:
+            iniciar(forcado)  # 3-INICIAR.bat
     except KeyboardInterrupt:
         pass
