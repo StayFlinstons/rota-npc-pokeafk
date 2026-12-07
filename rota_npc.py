@@ -22,7 +22,35 @@ import subprocess
 import sys
 from pathlib import Path
 
-from playwright.async_api import async_playwright
+try:
+    from playwright.async_api import async_playwright
+except ImportError as _erro:
+    _msg = str(_erro)
+    print("\n" + "=" * 60)
+    if "Controle de Aplicativo" in _msg or "Application Control" in _msg:
+        print("  O WINDOWS BLOQUEOU UM ARQUIVO DO PYTHON")
+        print("=" * 60)
+        print("  O 'Controle Inteligente de Aplicativos' do Windows 11 bloqueou")
+        print("  um arquivo que o Playwright precisa (greenlet).")
+        print(f"  Seu Python: {sys.version.split()[0]}\n")
+        print("  COMO RESOLVER (recomendado):")
+        print("   1) Desinstale esse Python (Configurações > Apps).")
+        print("   2) Instale o Python 3.13 em https://www.python.org/downloads/")
+        print("      (marque 'Add Python to PATH').")
+        print("   3) Rode o 1-INSTALAR.bat de novo.")
+        print("  Python muito novo costuma ser bloqueado porque os arquivos dele")
+        print("  ainda são 'desconhecidos' para o Windows.")
+    else:
+        print("  FALTA INSTALAR O PLAYWRIGHT")
+        print("=" * 60)
+        print("  Rode o 1-INSTALAR.bat e depois tente de novo.")
+        print(f"  (erro: {_msg})")
+    print("=" * 60)
+    try:
+        input("\nAperte Enter para fechar...")
+    except EOFError:
+        pass
+    sys.exit(1)
 
 PASTA = Path(__file__).resolve().parent
 SCRIPT_JS = PASTA / "pokeafk-rota-npc.user.js"

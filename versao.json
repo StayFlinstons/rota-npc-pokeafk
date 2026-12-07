@@ -1,8 +1,8 @@
 {
-  "versao": "1.6.0",
-  "notas": "Sem icone azul em 5 lugares: o painel pergunta se falta insignia (pula e continua) ou se esta bugado (Ensinar)",
+  "versao": "1.6.1",
+  "notas": "Mensagem clara quando o Windows (Controle Inteligente de Aplicativos) bloqueia o Playwright",
   "arquivos": {
-    "rota_npc.py": "30237b67e6848dba3ddfeb1c39dde3fe1835f092f751b9b25f71d26760b3edcf",
+    "rota_npc.py": "2e141f6e01dcbe70e8ec5a2ca4d1a9d56863d435390832050680dbc1e8acdfab",
     "pokeafk-rota-npc.user.js": "64beac47fe484b7c19e55f6bd9740887f8393eeadb4e473ea3056e9048a8f4e2",
     "atualizar.py": "8c29d7ef2a2a61cde975282d754411c31457bbdca7e1ecc12518b8854103df1e",
     "LEIA-ME.txt": "b96447acaa405def6e1fb7d403a6fa03223b8d088677d257545db03172f3b8ec",
