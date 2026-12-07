@@ -93,7 +93,22 @@
   };
   let derrotasSeguidas = 0;
   const lugaresSemIcone = new Set();  // lugares seguidos onde não achou o ícone
-  const semIconePorLocal = new Map(); // lugar -> nº de NPCs sem ícone
+  const semIconePorLocal = new Map(); // lugar -> nº de NPCs que falharam (sem ícone / pediu insígnia)
+  const locaisComSucesso = new Set(); // lugares onde já conseguiu desafiar alguém: nunca bloqueia
+  let repescagemFeita = false;        // repescagem: tenta 1 a 1 o que foi pulado, sem bloquear lugar
+  // bloqueia o lugar inteiro (pra ganhar tempo) só com prova forte: 3 falhas ali e nenhum sucesso.
+  // Um mesmo "lugar · dentro" pode juntar prédios diferentes (ginásio fechado + outros abertos),
+  // por isso no fim a REPESCAGEM tenta de novo, um por um, os NPCs desses lugares.
+  function falhaNoLocal(npc, motivo) {
+    if (!npc.local || repescagemFeita) return;
+    const n = (semIconePorLocal.get(npc.local) || 0) + 1;
+    semIconePorLocal.set(npc.local, n);
+    if (locaisComSucesso.has(npc.local) || locaisBloqueados.has(npc.local)) return;
+    if (n >= 3) {
+      locaisBloqueados.add(npc.local);
+      log(`${npc.local}: ${motivo} → pulando o lugar por enquanto`);
+    }
+  }
   const zerarRelogio = () => {
     relogio.acumulado = 0; relogio.desde = null; relogio.concluida = false;
     stats.vencidos = 0; stats.tentados = 0; stats.derrotas = 0; derrotasSeguidas = 0;
@@ -602,6 +617,19 @@
         const t = tempoMs();
         const media = stats.vencidos ? ' · média ' + fmtTempo(t / stats.vencidos) + ' por NPC' : '';
         const derr = stats.derrotas ? ` · ${stats.derrotas} derrota(s) (dá pra tentar de novo hoje)` : '';
+        // REPESCAGEM (1 vez): tenta de novo, UM POR UM, os pulados por falhas que podem ter sido
+        // passageiras e os NPCs dos lugares que foram pulados inteiros
+        const certos = ['derrota', 'bloqueado', 'precisa de insígnia'];
+        const tentarDeNovo = [...puladas].filter(([, m]) => !certos.includes(m)).map(([k]) => k);
+        if (!repescagemFeita && (tentarDeNovo.length || locaisBloqueados.size)) {
+          repescagemFeita = true;
+          tentarDeNovo.forEach(k => puladas.delete(k));
+          const nLocais = locaisBloqueados.size;
+          locaisBloqueados.clear(); semIconePorLocal.clear(); tentativas.clear(); lugaresSemIcone.clear();
+          ultimoScroll = 0; ultimoNpc = null;
+          log(`🔁 Repescagem: tentando de novo ${tentarDeNovo.length} NPC(s) pulados e ${nLocais} lugar(es) pulados…`);
+          continue;
+        }
         log(`✅ Rota concluída em ${fmtTempo(t)} · ${stats.vencidos} vencidos${derr}${media}`);
         const motivos = {};
         for (const m of puladas.values()) motivos[m] = (motivos[m] || 0) + 1;
@@ -627,25 +655,18 @@
 
       const res = await desafiar(npc.nome);
       if (res === 'insignia') {
-        // pula o lugar inteiro: os outros NPCs dali também pedem a insígnia
-        if (npc.local) locaisBloqueados.add(npc.local);
         puladas.set(npc.chave, 'precisa de insígnia');
-        log(`${npc.nome}: precisa de insígnia → pulando todos de ${npc.local || 'este lugar'}`);
+        log(`${npc.nome}: precisa de insígnia → pulando`);
+        falhaNoLocal(npc, 'NPCs pedem insígnia');
         await pausa();
         continue;
       }
       if (res === 'sem-icone') {
         puladas.set(npc.chave, 'sem ícone azul');
         log(npc.nome + ': sem ícone azul → pulando');
-        // 2 NPCs sem ícone no MESMO lugar = lugar bloqueado (ex.: falta insígnia): pula o lugar todo
-        const n = (semIconePorLocal.get(npc.local) || 0) + 1;
-        semIconePorLocal.set(npc.local, n);
-        if (npc.local && n >= 2 && !locaisBloqueados.has(npc.local)) {
-          locaisBloqueados.add(npc.local);
-          log(`${npc.local}: NPCs sem ícone (provavelmente falta insígnia) → pulando o lugar`);
-        }
+        falhaNoLocal(npc, 'NPCs sem ícone (provavelmente falta insígnia)');
         // sem ícone em 5 LUGARES DIFERENTES seguidos = o macro é que não está enxergando o ícone
-        lugaresSemIcone.add(npc.local || npc.chave);
+        if (!repescagemFeita) lugaresSemIcone.add(npc.local || npc.chave);
         // (se o usuário já disse que é falta de insígnia, não para: só vai pulando os lugares)
         if (lugaresSemIcone.size >= 5 && !cfg.semIconeEhInsignia) {
           log('❓ Não achei o ícone azul em 5 lugares diferentes seguidos. Está bugado ou falta insígnia? Responda no painel.');
@@ -656,6 +677,7 @@
         continue;
       }
       lugaresSemIcone.clear(); // achou o ícone: o macro está enxergando normalmente
+      if (res === 'ok' && npc.local) locaisComSucesso.add(npc.local);
       if (res !== 'ok') {
         log('não consegui iniciar a batalha (se repetir, use ♻ Limpar e 🎯 Ensinar)');
         await sleep(1000);
@@ -689,6 +711,7 @@
       // rota nova depois de uma concluída: cronômetro do zero e tenta de novo os que foram pulados
       zerarRelogio();
       puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); lugaresSemIcone.clear(); semIconePorLocal.clear();
+      repescagemFeita = false;
     }
     running = true; ultimoNpc = null; relogio.desde = Date.now(); render();
     try { await loop(); }
@@ -710,7 +733,7 @@
   };
   function respostaInsignia() {
     fecharPergunta();
-    for (const l of lugaresSemIcone) locaisBloqueados.add(l); // pula esses lugares inteiros
+    for (const l of lugaresSemIcone) if (!locaisComSucesso.has(l)) locaisBloqueados.add(l); // pula esses lugares inteiros
     lugaresSemIcone.clear();
     cfg.semIconeEhInsignia = true; saveCfg();
     log('🔒 ok: lugares sem ícone azul = falta insígnia. Vou só pulando eles (♻ Limpar desfaz).');
@@ -853,7 +876,7 @@
     saveCfg(); log('velocidade: ' + vel().nome);
   };
   $('reset').onclick = () => {
-    puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); lugaresSemIcone.clear(); semIconePorLocal.clear(); cfg.alvoEnsinado = null; cfg.semIconeEhInsignia = false; saveCfg(); fecharPergunta();
+    puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); lugaresSemIcone.clear(); semIconePorLocal.clear(); locaisComSucesso.clear(); repescagemFeita = false; cfg.alvoEnsinado = null; cfg.semIconeEhInsignia = false; saveCfg(); fecharPergunta();
     if (!running) zerarRelogio();
     log('lista de pulados, ícone e cronômetro limpos');
   };
@@ -881,5 +904,5 @@
 
   document.body.appendChild(host);
   render();
-  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado, localizarIcone, perguntar, proximoNpc };
+  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado, localizarIcone, perguntar };
 })();
