@@ -1,9 +1,9 @@
 {
-  "versao": "1.6.2",
-  "notas": "Link certo do Python 3.13.17 na mensagem de bloqueio do Windows",
+  "versao": "1.7.0",
+  "notas": "Corrige rota dando concluida com NPCs faltando (lista carrega aos poucos); resumo dos pulados no fim; F8 depois de concluir tenta os pulados de novo",
   "arquivos": {
     "rota_npc.py": "44f161497a04ff8b71da7036db850b9620e13a30ce8b23868292e1d231de287c",
-    "pokeafk-rota-npc.user.js": "64beac47fe484b7c19e55f6bd9740887f8393eeadb4e473ea3056e9048a8f4e2",
+    "pokeafk-rota-npc.user.js": "41c81a1d99d7115daad43b96229b70561d8b9d059426db3bb66605c47af6fc31",
     "atualizar.py": "8c29d7ef2a2a61cde975282d754411c31457bbdca7e1ecc12518b8854103df1e",
     "LEIA-ME.txt": "b96447acaa405def6e1fb7d403a6fa03223b8d088677d257545db03172f3b8ec",
     "CONTAS.bat": "d5493309eb05910c002556d5b8353441a4e2ee86d976da160ff412b83ab1f5b0"

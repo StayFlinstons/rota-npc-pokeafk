@@ -287,6 +287,7 @@
   // posição da lista onde o último NPC foi achado: a próxima busca começa dali
   // (os de cima já foram feitos/pulados), em vez de descer a lista inteira de novo
   let ultimoScroll = 0;
+  let ultimoVistos = 0; // quantos NPCs a última varredura completa enxergou na lista
   const serve = (c) => c.disponivel && !puladas.has(c.chave) && !(c.local && locaisBloqueados.has(c.local));
 
   async function proximoNpc() {
@@ -297,11 +298,12 @@
     if (direto) return direto;
     const sc = scrollPai(cards[0].el);
 
-    const partidas = sc && ultimoScroll > 0 ? [ultimoScroll, 0] : [0];
-    for (const inicio of partidas) {
-      if (sc) { sc.scrollTop = inicio; await pausa(0.6); }
+    // última passada (lenta = true) desce a lista inteira devagar, pra não "acabar" antes da hora
+    const partidas = sc && ultimoScroll > 0 ? [[ultimoScroll, false], [0, false], [0, true]] : [[0, false], [0, true]];
+    for (const [inicio, lenta] of partidas) {
+      if (sc) { sc.scrollTop = inicio; await (lenta ? sleep(800) : pausa(0.6)); }
       const vistos = new Set();
-      for (let i = 0; i < 400; i++) {
+      for (let i = 0; i < 600; i++) {
         for (const c of lerCards()) {
           if (vistos.has(c.chave)) continue;
           vistos.add(c.chave);
@@ -312,10 +314,20 @@
         }
         if (!sc) break;
         const antes = sc.scrollTop;
-        sc.scrollTop += Math.max(60, sc.clientHeight * 0.8);
-        await pausa(0.5);
-        if (Math.abs(sc.scrollTop - antes) < 2) break; // chegou ao fim
+        sc.scrollTop += Math.max(60, sc.clientHeight * (lenta ? 0.5 : 0.8));
+        await (lenta ? sleep(350) : pausa(0.5));
+        if (Math.abs(sc.scrollTop - antes) < 2) {
+          // parece o fim: a lista pode estar carregando mais NPCs. Espera um pouco antes de desistir.
+          const altura = sc.scrollHeight, qtd = vistos.size;
+          let cresceu = false;
+          for (let k = 0; k < (lenta ? 6 : 3) && !cresceu; k++) {
+            await sleep(400);
+            cresceu = sc.scrollHeight > altura + 2 || lerCards().some(c => !vistos.has(c.chave));
+          }
+          if (!cresceu) break; // agora sim: fim da lista
+        }
       }
+      ultimoVistos = vistos.size;
     }
     ultimoScroll = 0;
     return null;
@@ -591,6 +603,12 @@
         const media = stats.vencidos ? ' · média ' + fmtTempo(t / stats.vencidos) + ' por NPC' : '';
         const derr = stats.derrotas ? ` · ${stats.derrotas} derrota(s) (dá pra tentar de novo hoje)` : '';
         log(`✅ Rota concluída em ${fmtTempo(t)} · ${stats.vencidos} vencidos${derr}${media}`);
+        const motivos = {};
+        for (const m of puladas.values()) motivos[m] = (motivos[m] || 0) + 1;
+        const resumo = Object.entries(motivos).map(([m, n]) => `${n} ${m}`).join(', ');
+        log(`ℹ NPCs vistos na lista: ${ultimoVistos}` + (resumo ? ` · pulados: ${resumo}` : '') +
+            (locaisBloqueados.size ? ` · lugares pulados: ${[...locaisBloqueados].join(', ')}` : '') +
+            '. Apertar F8 de novo tenta os pulados outra vez.');
         relogio.concluida = true;
         break;
       }
@@ -667,7 +685,11 @@
   async function start() {
     if (running) return;
     if ($('ask').style.display !== 'none') { fecharPergunta(); desfazerSemIcone(); } // ignorou a pergunta: tenta tudo de novo
-    if (relogio.concluida) zerarRelogio(); // rota nova depois de uma concluída: cronômetro do zero
+    if (relogio.concluida) {
+      // rota nova depois de uma concluída: cronômetro do zero e tenta de novo os que foram pulados
+      zerarRelogio();
+      puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); lugaresSemIcone.clear(); semIconePorLocal.clear();
+    }
     running = true; ultimoNpc = null; relogio.desde = Date.now(); render();
     try { await loop(); }
     catch (e) { if (!(e instanceof Parado)) { console.error('[RotaNPC]', e); log('erro: ' + e.message); } }
@@ -859,5 +881,5 @@
 
   document.body.appendChild(host);
   render();
-  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado, localizarIcone, perguntar };
+  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado, localizarIcone, perguntar, proximoNpc };
 })();
