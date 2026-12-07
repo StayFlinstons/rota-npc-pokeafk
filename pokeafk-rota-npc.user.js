@@ -82,6 +82,15 @@
   const puladas = new Map();      // nome -> motivo
   const locaisBloqueados = new Set(); // lugares onde os NPCs pedem insígnia
   const stats = { vencidos: 0, tentados: 0 };
+  // cronômetro: conta só o tempo com o macro rodando (pausas com F8 não contam)
+  const relogio = { acumulado: 0, desde: null, concluida: false };
+  const tempoMs = () => relogio.acumulado + (relogio.desde ? Date.now() - relogio.desde : 0);
+  const fmtTempo = (ms) => {
+    const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    const p = (n) => String(n).padStart(2, '0');
+    return (h ? h + ':' + p(m) : m) + ':' + p(s % 60);
+  };
+  const zerarRelogio = () => { relogio.acumulado = 0; relogio.desde = null; relogio.concluida = false; stats.vencidos = 0; stats.tentados = 0; };
   let ultimoNpc = null;
   let ultimoContador = null;
 
@@ -555,7 +564,13 @@
       }
 
       const npc = await proximoNpc();
-      if (!npc) { log('nenhum NPC disponível — terminou!'); break; }
+      if (!npc) {
+        const t = tempoMs();
+        const media = stats.vencidos ? ' · média ' + fmtTempo(t / stats.vencidos) + ' por NPC' : '';
+        log(`✅ Rota concluída em ${fmtTempo(t)} · ${stats.vencidos} vencidos${media}`);
+        relogio.concluida = true;
+        break;
+      }
 
       if (ultimoNpc === npc.chave) {
         const n = (tentativas.get(npc.chave) || 0) + 1;
@@ -599,10 +614,14 @@
 
   async function start() {
     if (running) return;
-    running = true; ultimoNpc = null; render();
+    if (relogio.concluida) zerarRelogio(); // rota nova depois de uma concluída: cronômetro do zero
+    running = true; ultimoNpc = null; relogio.desde = Date.now(); render();
     try { await loop(); }
     catch (e) { if (!(e instanceof Parado)) { console.error('[RotaNPC]', e); log('erro: ' + e.message); } }
-    finally { running = false; render(); }
+    finally {
+      if (relogio.desde) { relogio.acumulado += Date.now() - relogio.desde; relogio.desde = null; }
+      running = false; render();
+    }
   }
   const stop = () => { running = false; log('parado'); render(); };
 
@@ -670,7 +689,8 @@
       .row{display:flex;gap:4px;flex-wrap:wrap}
       button{flex:1;font:inherit;color:#fff;background:#2d5bd6;border:0;border-radius:6px;padding:5px 6px;cursor:pointer}
       button.s{background:#c2364a} button.g{background:#334}
-      .st{margin-top:6px;opacity:.85}
+      .tm{margin-top:6px;font-weight:700;font-size:1.15em;font-variant-numeric:tabular-nums}
+      .st{margin-top:4px;opacity:.85}
       .log{margin-top:6px;max-height:110px;overflow:auto;font-size:.9em;opacity:.8;white-space:pre-wrap}
       .min .body{display:none}
     </style>
@@ -685,6 +705,7 @@
         <div class="row" style="margin-top:4px">
           <button class="g" id="vel" title="Clique para trocar a velocidade"></button>
         </div>
+        <div class="tm" id="tm"></div>
         <div class="st" id="st"></div>
         <div class="log" id="log"></div>
       </div>
@@ -706,7 +727,14 @@
     const a = cfg.alvoEnsinado && cfg.alvoEnsinado.v === 2 ? 'NPC ensinado ✔' : 'não ensinado (use 🎯)';
     $('st').textContent = `Vencidos: ${stats.vencidos}${c} · pulados: ${puladas.size} · ${a}`;
     $('log').textContent = logs.join('\n');
+    renderRelogio();
   }
+  function renderRelogio() {
+    const el = $('tm'); if (!el) return;
+    const estado = running ? '' : relogio.concluida ? ' ✅ concluída' : tempoMs() ? ' ⏸ pausado' : '';
+    el.textContent = '⏱ ' + fmtTempo(tempoMs()) + estado;
+  }
+  setInterval(() => { if (running) renderRelogio(); }, 1000);
   $('go').onclick = () => (running ? stop() : start());
   $('teach').onclick = ensinar;
   $('vel').onclick = () => {
@@ -715,7 +743,9 @@
     saveCfg(); log('velocidade: ' + vel().nome);
   };
   $('reset').onclick = () => {
-    puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); cfg.alvoEnsinado = null; saveCfg(); log('lista de pulados e ícone limpos');
+    puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); cfg.alvoEnsinado = null; saveCfg();
+    if (!running) zerarRelogio();
+    log('lista de pulados, ícone e cronômetro limpos');
   };
   $('min').onclick = () => shadow.querySelector('.p').classList.toggle('min');
 
