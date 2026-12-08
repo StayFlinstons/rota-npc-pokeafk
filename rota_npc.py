@@ -14,7 +14,7 @@ Uso:
   python rota_npc.py escolher        -> menu para escolher e salvar o navegador
   python rota_npc.py conta 2         -> abre a conta 2 (até 5 contas; padrão = conta 1)
   python rota_npc.py login conta 2   -> login da conta 2
-  python rota_npc.py menu            -> menu das contas (CONTAS.bat)
+  python rota_npc.py menu            -> menu das contas
 """
 import asyncio
 import os
@@ -325,7 +325,7 @@ def contas_logadas(nome):
 
 
 def menu(forcado=None):
-    """Pergunta quais contas abrir (3-INICIAR.bat com 2+ contas, ou CONTAS.bat)."""
+    """Pergunta quais contas abrir (3-INICIAR.bat com 2+ contas, ou tecla na contagem)."""
     import re
     nome, _ = achar_navegador(forcado)
     while True:

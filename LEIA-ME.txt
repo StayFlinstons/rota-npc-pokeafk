@@ -94,7 +94,6 @@ Tudo pelo 3-INICIAR.bat.
   rodando mesmo sem estar na frente.
 - Cada conta abre um navegador inteiro: em PC fraco, 2 ou 3
   contas juntas podem deixar tudo lento.
-- (O CONTAS.bat continua funcionando: ele abre direto o menu.)
 
 
 ATUALIZAÇÃO AUTOMÁTICA

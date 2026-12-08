@@ -1,11 +1,10 @@
 {
-  "versao": "1.11.0",
-  "notas": "Janela preta mais bonita: cores, molduras e contagem regressiva",
+  "versao": "1.11.1",
+  "notas": "Remove o CONTAS.bat (o 3-INICIAR ja tem o menu de contas)",
   "arquivos": {
-    "rota_npc.py": "c281aa80fcd6737dc92bbb4e8d7bc2a91f05b1ffca6814cc7d46d012cd999c10",
+    "rota_npc.py": "e868092537ef07cafeba88aa6312aade300e946969946340275765cd6d592214",
     "pokeafk-rota-npc.user.js": "39b636dc6089272d574cf245ce1f2d99930628286f9b9e87dac69c404a2be300",
     "atualizar.py": "18d1896da8501fa194ea671334b151bcdf8b4e7a7617637ba14309771dbe04ab",
-    "LEIA-ME.txt": "40fea70d51efe782b46e171f7b77c078d99481ca275e235e656e2087abe62a1e",
-    "CONTAS.bat": "d5493309eb05910c002556d5b8353441a4e2ee86d976da160ff412b83ab1f5b0"
+    "LEIA-ME.txt": "6d665423086ae821f240eb89fa2a40e54b92943926a6c08073e00042fc432039"
   }
 }
