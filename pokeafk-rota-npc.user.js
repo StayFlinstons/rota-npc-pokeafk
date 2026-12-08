@@ -244,17 +244,51 @@
     return m ? { feitos: +m[1], total: +m[2] } : null;
   }
 
+  /* ---- janelas do jogo que travam o macro ---- */
+  // "Já batalhamos hoje. FULANO" (clicou num NPC vizinho que já foi vencido) -> ENTENDI
+  const popupJaBatalhou = () => porTexto(/JA BATALHAMOS HOJE/).length > 0;
+  // "Novo golpe" (pokémon quer aprender um golpe) -> fecha; dá pra aprender depois pelo jogo
+  const popupNovoGolpe = () => porTexto(/^NOVO GOLPE$/).length > 0 && porTexto(/ESQUECER QUAL/).length > 0;
+  function botaoFechar() { // o "X" da janela (nunca "Não aprender")
+    return [...document.querySelectorAll('button,[role="button"],[aria-label],[title]')].find(e => {
+      if (e === host || !naTela(e)) return false;
+      const rot = (e.getAttribute('aria-label') || e.getAttribute('title') || '').toLowerCase();
+      return /^(fechar|close|x)$/.test(rot) || /^[x×✕✖]$/i.test(txt(e));
+    }) || null;
+  }
+  async function fecharPopups() {
+    let fechou = false;
+    for (let i = 0; i < 4; i++) {
+      if (popupJaBatalhou()) {
+        const b = porTexto(/^ENTENDI$/).filter(e => !desabilitado(e))[0];
+        if (b) await clicar(b); else await tecla('Escape');
+        log('fechei a janela "Já batalhamos hoje"');
+      } else if (popupNovoGolpe()) {
+        await tecla('Escape');
+        if (!(await waitFor(() => !popupNovoGolpe(), 1200))) { const x = botaoFechar(); if (x) await clicar(x); }
+        log('fechei a janela "Novo golpe" (dá pra aprender o golpe depois)');
+      } else break;
+      fechou = true;
+      await waitFor(() => !popupJaBatalhou() && !popupNovoGolpe(), 1500);
+    }
+    return fechou;
+  }
+
   async function abrirMapa(timeout = 15000) {
     if (mapaAberto()) return true;
     const fim = Date.now() + timeout;
+    let tentativa = 0;
     while (Date.now() < fim) {
+      await fecharPopups();
       await tecla(cfg.teclaMapa);
       if (await waitFor(mapaAberto, 1500)) return true;
       // fallback: botão da barra com title/aria "mapa"
       const b = [...document.querySelectorAll('[title],[aria-label]')]
         .find(e => /mapa|map/i.test(e.getAttribute('title') || e.getAttribute('aria-label') || '') && naTela(e));
       if (b) { await clicar(b); if (await waitFor(mapaAberto, 1500)) return true; }
-      await sleep(1500);
+      // o mapa não abriu: provavelmente tem alguma janela do jogo aberta por cima -> ESC fecha
+      if (++tentativa <= 20) { log('o mapa não abriu: apertando ESC pra fechar alguma janela aberta'); await tecla('Escape'); }
+      await sleep(800);
     }
     return false;
   }
@@ -491,9 +525,9 @@
   }
 
   /** Clica no NPC: acha o ícone e clica abaixo dele (escala pelo tamanho do ícone = responsivo). */
-  async function clicarNpcAbaixoDoIcone(icone, fatorDy = 1) {
+  async function clicarNpcAbaixoDoIcone(icone, fatorDy = 1, ladoDx = 0) {
     const a = alvo();
-    const dx = a ? a.npc.dx : 0, dy = (a ? a.npc.dy : DY_PADRAO) * fatorDy;
+    const dx = (a ? a.npc.dx : 0) + ladoDx, dy = (a ? a.npc.dy : DY_PADRAO) * fatorDy;
     const x = icone.x + dx * icone.h, y = icone.y + dy * icone.h;
     await clickAt(x, y);
     return true;
@@ -519,11 +553,13 @@
 
   function estrategiasDesafio() {
     const est = [];
-    for (const f of [1, 0.75, 1.3]) {
-      est.push(['clicar no NPC (abaixo do ícone' + (f === 1 ? '' : ' ×' + f) + ')', async () => {
+    // NPCs colados: além de mais pra cima/baixo, tenta um pouco mais pra cima "dentro" do NPC certo
+    for (const [f, lado, nome] of [[1, 0, ''], [0.75, 0, ' ×0.75'], [1.3, 0, ' ×1.3'], [0.55, 0, ' ×0.55']]) {
+      est.push(['clicar no NPC (abaixo do ícone' + nome + (lado ? ' lado ' + lado : '') + ')', async () => {
         if (mapaAberto()) return false;
+        await fecharPopups();
         const ic = localizarIcone(); if (!ic) return false;
-        return clicarNpcAbaixoDoIcone(ic, f);
+        return clicarNpcAbaixoDoIcone(ic, f, lado);
       }]);
     }
     est.push(['botão de texto', async () => {
@@ -569,17 +605,27 @@
       const ic = localizarIcone(); if (!ic) return false;
       const parado = Math.hypot(ic.x - ant.x, ic.y - ant.y) < 3; ant = ic; return parado;
     }, 1500, 120);
-    const abriu = () => janelaDesafio() || emBatalha() || pedeInsignia();
+    const abriu = () => janelaDesafio() || emBatalha() || pedeInsignia() || popupJaBatalhou();
     for (const [nome, fn] of estrategiasDesafio()) {
       checkRun();
       if (!(await fn())) continue;
       log('tentando desafiar: ' + nome);
       if (await waitFor(abriu, cfg.timeoutInicioBatalha)) {
+        if (popupJaBatalhou()) {
+          // clicou num NPC já vencido: se for o próprio NPC, ele já foi; se for o vizinho, tenta outro ponto
+          const doProprio = npcAtual && porTexto(/JA BATALHAMOS HOJE/).some(e => txt(e.parentElement || e).includes(npcAtual)) ||
+            npcAtual && porTexto(new RegExp('^' + npcAtual.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.?$')).length > 0;
+          await fecharPopups();
+          if (doProprio) return 'ja-vencido';
+          log('cliquei no NPC do lado (já vencido) → tentando outro ponto');
+          continue;
+        }
         if (janelaDesafio()) { log('janela de desafio → LUTAR'); return (await clicarLutar()) ? 'ok' : 'falhou'; }
         if (emBatalha()) return 'ok';
         return 'insignia';
       }
     }
+    await fecharPopups();
     return 'falhou';
   }
 
@@ -623,6 +669,7 @@
     while (running) {
       // se iniciou no meio de uma batalha / resultado, termina ela primeiro
       if (emBatalha()) { log('batalha em andamento, aguardando…'); await esperarFimBatalha(); await pausa(); }
+      await fecharPopups();
       if (!(await abrirMapa(cfg.batalhaMax))) { log('não consegui abrir o mapa'); break; }
       const aba = await abrirAbaNpc();
       if (aba !== 'ok') {
@@ -650,7 +697,7 @@
         const derr = stats.derrotas ? ` · ${stats.derrotas} derrota(s) (dá pra tentar de novo hoje)` : '';
         // REPESCAGEM (1 vez): tenta de novo, UM POR UM, os pulados por falhas que podem ter sido
         // passageiras e os NPCs dos lugares que foram pulados inteiros
-        const certos = ['derrota', 'bloqueado', 'precisa de insígnia', 'fechado'];
+        const certos = ['derrota', 'bloqueado', 'precisa de insígnia', 'fechado', 'já vencido hoje'];
         const tentarDeNovo = [...puladas].filter(([, m]) => !certos.includes(m)).map(([k]) => k);
         if (!repescagemFeita && (tentarDeNovo.length || locaisBloqueados.size)) {
           repescagemFeita = true;
@@ -724,6 +771,11 @@
       }
       lugaresSemIcone.clear(); // achou o ícone: o macro está enxergando normalmente
       if (res === 'ok' && npc.local) { locaisComSucesso.add(npc.local); if (sondagem) abrirLocal(npc.local); }
+      if (res === 'ja-vencido') {
+        puladas.set(npc.chave, 'já vencido hoje');
+        log(npc.nome + ': o jogo diz que já batalhou hoje → pulando');
+        continue;
+      }
       if (res !== 'ok') {
         log('não consegui iniciar a batalha (se repetir, use ♻ Limpar e 🎯 Ensinar)');
         await sleep(1000);

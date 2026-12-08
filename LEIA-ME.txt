@@ -117,6 +117,10 @@ DICAS
   deixa abas escondidas mais lentas e o macro pode se perder.
 - "♻ Limpar" apaga o que foi ensinado e a lista de NPCs pulados.
 - O log no painel mostra o que ele está fazendo.
+- Janelas do jogo que aparecem no meio ("Já batalhamos hoje",
+  "Novo golpe"...) ele fecha sozinho. O "Novo golpe" é só fechado:
+  dá pra aprender o golpe depois pelo jogo. Se abrir uma tela que
+  ele não conhece e travar o mapa, ele aperta ESC pra fechar.
 - NPCs bloqueados (sem insígnia) são pulados automaticamente.
 - No fim da rota ele faz uma REPESCAGEM: tenta de novo, um por um,
   os NPCs que pulou (falhas passageiras não ficam pra trás).
