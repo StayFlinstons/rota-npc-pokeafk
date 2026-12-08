@@ -41,9 +41,11 @@
     maxTentativas: 2,            // tentativas por NPC antes de pular
     maxDerrotasSeguidas: 3,      // para o macro depois de X derrotas seguidas (time fraco/desmaiado)
     teclaMapa: 'KeyM',
-    teclasInteragir: ['Space', 'Enter', 'KeyE'],
+    // teclas NÃO são usadas pra desafiar: o Espaço abre o painel "Combate" dos golpes e confundia o macro
+    teclasInteragir: [],
     // textos que só aparecem DURANTE a batalha (HUD: botão "Desistir", painel "Combate")
-    sinaisBatalha: ['DESISTIR', 'COMBATE'],
+    // (o painel "Combate" dos golpes aparece fora de batalha também, então não serve de sinal)
+    sinaisBatalha: ['DESISTIR'],
     // janela "Desafio de Batalha" -> botão "Lutar"
     tituloDesafio: /DESAFIO DE BATALHA/,
     botaoLutar: ['LUTAR'],
@@ -554,14 +556,19 @@
   function estrategiasDesafio() {
     const est = [];
     // NPCs colados: além de mais pra cima/baixo, tenta um pouco mais pra cima "dentro" do NPC certo
-    for (const [f, lado, nome] of [[1, 0, ''], [0.75, 0, ' ×0.75'], [1.3, 0, ' ×1.3'], [0.55, 0, ' ×0.55']]) {
-      est.push(['clicar no NPC (abaixo do ícone' + nome + (lado ? ' lado ' + lado : '') + ')', async () => {
-        if (mapaAberto()) return false;
-        await fecharPopups();
-        const ic = localizarIcone(); if (!ic) return false;
-        return clicarNpcAbaixoDoIcone(ic, f, lado);
-      }]);
-    }
+    // Pontos do NPC pra clicar. Se um pokémon/jogador estiver em cima dele, os pontos dos lados
+    // e da cabeça (logo abaixo do ícone) costumam ficar livres.
+    const pontos = [[1, 0], [0.75, 0], [1.3, 0], [0.55, 0], [0.75, -0.6], [0.75, 0.6], [1, -0.6], [1, 0.6]];
+    const pontoClique = (f, lado, espera) => ['clicar no NPC (abaixo do ícone' + (f === 1 ? '' : ' ×' + f) + (lado ? (lado < 0 ? ', esquerda' : ', direita') : '') + ')', async () => {
+      if (mapaAberto()) return false;
+      await fecharPopups();
+      if (espera) { log('algo parece estar em cima do NPC: esperando sair…'); await sleep(espera); }
+      const ic = localizarIcone(); if (!ic) return false;
+      return clicarNpcAbaixoDoIcone(ic, f, lado);
+    }];
+    for (const [f, lado] of pontos) est.push(pontoClique(f, lado));
+    // 2ª rodada depois de esperar: pokémon e jogadores andam, o NPC pode ficar livre
+    est.push(pontoClique(1, 0, 3000), pontoClique(0.75, 0), pontoClique(0.55, 0));
     est.push(['botão de texto', async () => {
       const el = porTexto(exato(cfg.botoesDesafio)).filter(e => !desabilitado(e))[0];
       if (!el) return false; await clicar(el); return true;
@@ -606,11 +613,13 @@
       const parado = Math.hypot(ic.x - ant.x, ic.y - ant.y) < 3; ant = ic; return parado;
     }, 1500, 120);
     const abriu = () => janelaDesafio() || emBatalha() || pedeInsignia() || popupJaBatalhou();
+    let n = 0;
     for (const [nome, fn] of estrategiasDesafio()) {
       checkRun();
       if (!(await fn())) continue;
       log('tentando desafiar: ' + nome);
-      if (await waitFor(abriu, cfg.timeoutInicioBatalha)) {
+      // o 1º clique espera mais; nos outros a janela, se for abrir, abre rápido
+      if (await waitFor(abriu, n++ ? 2000 : cfg.timeoutInicioBatalha)) {
         if (popupJaBatalhou()) {
           // clicou num NPC já vencido: se for o próprio NPC, ele já foi; se for o vizinho, tenta outro ponto
           const doProprio = npcAtual && porTexto(/JA BATALHAMOS HOJE/).some(e => txt(e.parentElement || e).includes(npcAtual)) ||
