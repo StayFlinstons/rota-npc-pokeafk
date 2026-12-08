@@ -22,35 +22,92 @@ import subprocess
 import sys
 from pathlib import Path
 
+# ---------------------------------------------------------------- visual da janela preta
+if os.name == "nt":
+    os.system("")  # liga as cores (ANSI) no console do Windows
+COR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+CIANO, VERDE, AMARELO, VERMELHO, CINZA, BRANCO = "96", "92", "93", "91", "90", "1;97"
+LARG = 58
+ESC = chr(27)
+H, V, CE, CD, BE, BD, LIN = chr(0x2550), chr(0x2551), chr(0x2554), chr(0x2557), chr(0x255A), chr(0x255D), chr(0x2500)
+
+
+def c(txt, cod):
+    return f"{ESC}[{cod}m{txt}{ESC}[0m" if COR else str(txt)
+
+
+def limpar():
+    if COR:
+        os.system("cls" if os.name == "nt" else "clear")
+
+
+def titulo(texto, direita=""):
+    meio = f"  {texto}"
+    resto = max(1, LARG - len(meio) - len(direita) - 2)
+    print(c(" " + CE + H * LARG + CD, CIANO))
+    print(c(" " + V, CIANO) + c(meio, BRANCO) + " " * resto + c(direita, CINZA) + "  " + c(V, CIANO))
+    print(c(" " + BE + H * LARG + BD, CIANO))
+
+
+def secao(texto):
+    print()
+    print(" " + c(texto, BRANCO) + " " + c(LIN * max(2, LARG - len(texto)), CIANO))
+
+
+def ok(t):
+    print("  " + c(chr(0x221A), VERDE) + " " + t)
+
+
+def aviso(t):
+    print("  " + c("!", AMARELO) + " " + t)
+
+
+def erro(t):
+    print("  " + c(chr(0xD7), VERMELHO) + " " + t)
+
+
+def info(t):
+    print("  " + c(chr(0xBB), CIANO) + " " + t)
+
+
+def fraco(t):
+    print("    " + c(t, CINZA))
+
+
+def versao_local():
+    try:
+        import json
+        return json.loads((Path(__file__).resolve().parent / "versao.json").read_text(encoding="utf-8")).get("versao", "")
+    except Exception:
+        return ""
+# ----------------------------------------------------------------
+
 try:
     from playwright.async_api import async_playwright
 except ImportError as _erro:
     _msg = str(_erro)
-    print("\n" + "=" * 60)
+    print()
     if "Controle de Aplicativo" in _msg or "Application Control" in _msg:
-        print("  O WINDOWS BLOQUEOU UM ARQUIVO DO PYTHON")
-        print("=" * 60)
-        print("  O 'Controle Inteligente de Aplicativos' do Windows 11 bloqueou")
-        print("  um arquivo que o Playwright precisa (greenlet).")
-        print(f"  Seu Python: {sys.version.split()[0]}\n")
-        print("  COMO RESOLVER (recomendado):")
-        print("   1) Desinstale esse Python e o 'Python install manager'")
-        print("      (Configurações > Apps).")
-        print("   2) Instale o Python 3.13.17 (última 3.13 com instalador):")
-        print("      https://www.python.org/downloads/release/python-31317/")
-        print("      lá embaixo: 'Windows installer (64-bit)'.")
-        print("      Marque 'Add Python to PATH'.")
-        print("   3) Rode o 1-INSTALAR.bat de novo.")
-        print("  Python muito novo costuma ser bloqueado porque os arquivos dele")
-        print("  ainda são 'desconhecidos' para o Windows.")
+        titulo("O WINDOWS BLOQUEOU UM ARQUIVO DO PYTHON")
+        erro("O 'Controle Inteligente de Aplicativos' do Windows 11 bloqueou")
+        fraco("um arquivo que o Playwright precisa (greenlet).")
+        fraco(f"Seu Python: {sys.version.split()[0]}")
+        secao("COMO RESOLVER")
+        info("1) Desinstale esse Python e o 'Python install manager'")
+        fraco("(Configurações > Apps).")
+        info("2) Instale o Python 3.13.17 (última 3.13 com instalador):")
+        fraco("https://www.python.org/downloads/release/python-31317/")
+        fraco("lá embaixo: 'Windows installer (64-bit)'. Marque 'Add Python to PATH'.")
+        info("3) Rode o 1-INSTALAR.bat de novo.")
+        print()
+        fraco("Python muito novo costuma ser bloqueado porque os arquivos dele")
+        fraco("ainda são 'desconhecidos' para o Windows.")
     else:
-        print("  FALTA INSTALAR O PLAYWRIGHT")
-        print("=" * 60)
-        print("  Rode o 1-INSTALAR.bat e depois tente de novo.")
-        print(f"  (erro: {_msg})")
-    print("=" * 60)
+        titulo("FALTA INSTALAR O PLAYWRIGHT")
+        erro("Rode o 1-INSTALAR.bat e depois tente de novo.")
+        fraco(f"(erro: {_msg})")
     try:
-        input("\nAperte Enter para fechar...")
+        input("\n  Aperte Enter para fechar...")
     except EOFError:
         pass
     sys.exit(1)
@@ -114,28 +171,32 @@ def escolher():
         sys.exit("Nenhum navegador encontrado. Instale o Brave, o Chrome ou o Edge.")
     atual = ler_escolha()
     nomes = list(achados)
-    print("Navegadores encontrados:\n")
-    print("  0) Automático (Brave > Chrome > Edge)" + ("  <- atual" if not atual else ""))
+    limpar()
+    titulo("ROTA NPC · Escolher navegador", f"v{versao_local()}")
+    secao("Navegadores encontrados")
+    marca = lambda sim: c("  <- atual", VERDE) if sim else ""
+    print(f"   {c('0', AMARELO)}  Automático {c('(Brave > Chrome > Edge)', CINZA)}" + marca(not atual))
     for i, n in enumerate(nomes, 1):
-        print(f"  {i}) {NOMES[n]}" + ("  <- atual" if n == atual else ""))
+        print(f"   {c(i, AMARELO)}  {NOMES[n]}" + marca(n == atual))
     print()
     while True:
         try:
-            r = input("Digite o número e aperte Enter: ")
+            r = input("  Digite o número e aperte Enter: ")
         except EOFError:
             sys.exit("\nNada escolhido.")
         r = "".join(ch for ch in r if ch.isdigit())  # ignora espaços/caracteres invisíveis
         if r.isdigit() and 0 <= int(r) <= len(nomes):
             break
-        print("Opção inválida.")
+        erro("Opção inválida.")
+    print()
     if r == "0":
         ESCOLHA.unlink(missing_ok=True)
-        print("\nOK: automático.")
+        ok("Pronto: automático.")
     else:
         n = nomes[int(r) - 1]
         ESCOLHA.write_text(n, encoding="utf-8")
-        print(f"\nOK: o macro vai usar o {NOMES[n]}.")
-    print("Se for a 1ª vez neste navegador, rode o 2-LOGIN.bat e faça o ENSINAR de novo.")
+        ok(f"Pronto: o macro vai usar o {c(NOMES[n], BRANCO)}.")
+    fraco("Se for a 1ª vez neste navegador, rode o 2-LOGIN.bat e faça o ENSINAR de novo.")
 
 
 def achar_navegador(forcado=None):
@@ -190,7 +251,7 @@ async def main(forcado=None, conta=1):
 
     nome, exe = achar_navegador(forcado)
     perfil = pasta_perfil(nome, conta)
-    print(f"Usando: {NOMES[nome]} · Conta {conta}")
+    info(f"Abrindo o {c(NOMES[nome], BRANCO)} · {c('Conta ' + str(conta), BRANCO)}...")
 
     async with async_playwright() as p:
         ctx = await p.chromium.launch_persistent_context(
@@ -218,9 +279,14 @@ async def main(forcado=None, conta=1):
         await preparar(page)
         await page.goto(URL)
 
-        print(f"{NOMES[nome]} aberto. Se não estiver logado: feche, rode o login e entre por lá.")
-        print("No jogo: painel 'Rota NPC' > 🎯 Ensinar (1ª vez) > F8 para iniciar.")
-        print(f"Para encerrar, feche o {NOMES[nome]} ou aperte Ctrl+C aqui.")
+        ok(f"{NOMES[nome]} aberto · Conta {conta}")
+        secao("No jogo")
+        info(f"Painel {c('Rota NPC', BRANCO)} no canto da tela")
+        info(f"{c('F8', AMARELO)} = iniciar / pausar")
+        info(f"{c('Ensinar', AMARELO)} só se ele errar o clique no NPC")
+        print()
+        fraco(f"Não feche esta janela. Para encerrar, feche o {NOMES[nome]}.")
+        fraco("Abriu deslogado? Feche e faça o login de novo (2-LOGIN.bat).")
 
         fechado = asyncio.Event()
         ctx.on("close", lambda _: fechado.set())
@@ -233,11 +299,15 @@ def login(forcado=None, conta=1):
     o macro reaproveita a sessão salva."""
     nome, exe = achar_navegador(forcado)
     perfil = pasta_perfil(nome, conta)
-    print(f"Usando: {NOMES[nome]} · Conta {conta}")
-    print(f"Faça login no PokeAFK (com a conta {conta}) nessa janela e depois FECHE o {NOMES[nome]}.")
+    if __name__ == "__main__" and "login" in [a.lower() for a in sys.argv[1:]]:
+        limpar()
+        titulo("ROTA NPC · Login", f"v{versao_local()}")
+    secao(f"Login da Conta {conta} · {NOMES[nome]}")
+    info(f"Faça login no PokeAFK (com a {c('conta ' + str(conta), BRANCO)}) na janela que vai abrir.")
+    info(f"Depois {c('FECHE', AMARELO)} o {NOMES[nome]}.")
     subprocess.Popen([exe, f"--user-data-dir={perfil}", "--no-first-run",
                       "--no-default-browser-check", URL]).wait()
-    print("Pronto! Agora é só iniciar o macro.")
+    ok("Login salvo! Agora é só iniciar o macro.")
 
 
 def abrir_em_janela(conta, forcado=None):
@@ -261,56 +331,55 @@ def menu(forcado=None):
     while True:
         usadas = contas_logadas(nome)
         lista = ", ".join(map(str, usadas)) if usadas else "nenhuma"
+        secao(f"Quais contas abrir?  {c('(' + NOMES[nome] + ')', CINZA)}")
+        chips = "  ".join(c(f"[{u}]", VERDE) for u in usadas) if usadas else c("nenhuma ainda", CINZA)
+        print(f"   Contas logadas:  {chips}")
         print()
-        print("=" * 52)
-        print(f"  ROTA NPC - QUAIS CONTAS ABRIR?   (navegador: {NOMES[nome]})")
-        print("=" * 52)
-        print(f"  Contas logadas: {lista}")
-        print()
+        tecla = lambda t: c(t.ljust(9), AMARELO)
         if usadas:
-            print(f"  Enter    = abrir TODAS ({lista})")
-            print("  Números  = abrir só essas. Ex.:  1   ou   2   ou   1 3   ou   2,3")
-        print(f"  L        = login de uma conta nova (1 a {MAX_CONTAS})")
-        print("  S        = sair")
+            print(f"   {tecla('Enter')}abrir TODAS {c('(' + lista + ')', CINZA)}")
+            print(f"   {tecla('Números')}abrir só essas  {c('ex.: 1   ou   1 3   ou   2,3', CINZA)}")
+        print(f"   {tecla('L')}login de uma conta nova {c('(1 a ' + str(MAX_CONTAS) + ')', CINZA)}")
+        print(f"   {tecla('S')}sair")
         try:
             print()
-            op = input("Sua escolha: ").strip().lower().lstrip("﻿")
+            op = input("  Sua escolha: ").strip().lower().lstrip(chr(0xFEFF))
         except EOFError:
             return
         if op in ("s", "sair"):
             return
         if op == "l":
-            c = input(f"Login em qual conta (1-{MAX_CONTAS})? ").strip()
-            if c.isdigit() and 1 <= int(c) <= MAX_CONTAS:
-                login(forcado, int(c))
+            n = input(f"  Login em qual conta (1-{MAX_CONTAS})? ").strip()
+            if n.isdigit() and 1 <= int(n) <= MAX_CONTAS:
+                login(forcado, int(n))
             else:
-                print("Conta inválida.")
+                erro("Conta inválida.")
             continue
         if op in ("", "t", "todas"):
             escolhidas = usadas
             if not escolhidas:
-                print("Nenhuma conta logada ainda. Digite L para fazer o login.")
+                aviso("Nenhuma conta logada ainda. Digite L para fazer o login.")
                 continue
         else:
             nums = [int(n) for n in re.findall(r"\d+", op)]
             if not nums:
-                print("Opção inválida.")
+                erro("Opção inválida.")
                 continue
             faltando = [n for n in nums if n not in usadas]
             if faltando:
-                print(f"Conta(s) {', '.join(map(str, faltando))} sem login. Digite L para logar primeiro.")
+                aviso(f"Conta(s) {', '.join(map(str, faltando))} sem login. Digite L para logar primeiro.")
                 continue
             escolhidas = sorted(set(nums))
-        for c in escolhidas:
-            abrir_em_janela(c, forcado)
+        for n in escolhidas:
+            abrir_em_janela(n, forcado)
         print()
-        print(f"Abrindo conta(s) {', '.join(map(str, escolhidas))}, cada uma na sua janela. "
-              "Em cada jogo: F8 para iniciar.")
-        print("Pode fechar esta janela, ou escolher mais contas abaixo.")
+        ok(f"Abrindo conta(s) {c(', '.join(map(str, escolhidas)), BRANCO)}, cada uma na sua janela.")
+        fraco("Em cada jogo: F8 para iniciar. Pode fechar esta janela, ou escolher mais contas abaixo.")
 
 
-def esperar_tecla(segundos):
-    """True se a pessoa apertar alguma tecla dentro do tempo (Windows)."""
+def esperar_tecla(segundos, a_cada_segundo=None):
+    """True se a pessoa apertar alguma tecla dentro do tempo (Windows).
+    a_cada_segundo(restantes) é chamado 1x por segundo (contagem regressiva na tela)."""
     try:
         import msvcrt
         import time
@@ -323,7 +392,12 @@ def esperar_tecla(segundos):
             break
         msvcrt.getwch()
     fim = time.time() + segundos
+    mostrado = None
     while time.time() < fim:
+        resta = int(fim - time.time()) + 1
+        if a_cada_segundo and resta != mostrado:
+            a_cada_segundo(resta)
+            mostrado = resta
         if msvcrt.kbhit():
             msvcrt.getwch()
             return True
@@ -342,9 +416,15 @@ def iniciar(forcado=None):
         menu(forcado)
         return
     conta = usadas[0] if usadas else 1
-    print(f"Abrindo a Conta {conta} em 4 segundos...")
-    print(">>> Aperte QUALQUER TECLA agora para o MENU de contas (ex.: logar uma conta nova).")
-    if esperar_tecla(4):
+    secao(f"Conta {conta} · {NOMES[nome]}")
+    fraco("Aperte QUALQUER TECLA para o menu de contas (ex.: logar uma conta nova).")
+
+    def contagem(n):
+        print(f"\r  {c(chr(0xBB), CIANO)} Abrindo a Conta {conta} em {c(n, AMARELO)}... ", end="", flush=True)
+
+    tecla = esperar_tecla(4, contagem)
+    print()
+    if tecla:
         menu(forcado)
         return
     asyncio.run(main(forcado, conta))  # uma conta: roda nesta mesma janela, como sempre

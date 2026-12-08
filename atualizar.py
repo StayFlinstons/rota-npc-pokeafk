@@ -20,6 +20,67 @@ PASTA = Path(__file__).resolve().parent
 LOCAL = PASTA / "versao.json"
 
 
+# ---------------------------------------------------------------- visual da janela preta
+if os.name == "nt":
+    os.system("")  # liga as cores (ANSI) no console do Windows
+COR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+CIANO, VERDE, AMARELO, VERMELHO, CINZA, BRANCO = "96", "92", "93", "91", "90", "1;97"
+LARG = 58
+ESC = chr(27)
+H, V, CE, CD, BE, BD, LIN = chr(0x2550), chr(0x2551), chr(0x2554), chr(0x2557), chr(0x255A), chr(0x255D), chr(0x2500)
+
+
+def c(txt, cod):
+    return f"{ESC}[{cod}m{txt}{ESC}[0m" if COR else str(txt)
+
+
+def limpar():
+    if COR:
+        os.system("cls" if os.name == "nt" else "clear")
+
+
+def titulo(texto, direita=""):
+    meio = f"  {texto}"
+    resto = max(1, LARG - len(meio) - len(direita) - 2)
+    print(c(" " + CE + H * LARG + CD, CIANO))
+    print(c(" " + V, CIANO) + c(meio, BRANCO) + " " * resto + c(direita, CINZA) + "  " + c(V, CIANO))
+    print(c(" " + BE + H * LARG + BD, CIANO))
+
+
+def secao(texto):
+    print()
+    print(" " + c(texto, BRANCO) + " " + c(LIN * max(2, LARG - len(texto)), CIANO))
+
+
+def ok(t):
+    print("  " + c(chr(0x221A), VERDE) + " " + t)
+
+
+def aviso(t):
+    print("  " + c("!", AMARELO) + " " + t)
+
+
+def erro(t):
+    print("  " + c(chr(0xD7), VERMELHO) + " " + t)
+
+
+def info(t):
+    print("  " + c(chr(0xBB), CIANO) + " " + t)
+
+
+def fraco(t):
+    print("    " + c(t, CINZA))
+
+
+def versao_local():
+    try:
+        import json
+        return json.loads((PASTA / "versao.json").read_text(encoding="utf-8")).get("versao", "")
+    except Exception:
+        return ""
+# ----------------------------------------------------------------
+
+
 HEADERS = {"User-Agent": "rota-npc-atualizador", "Cache-Control": "no-cache"}
 _ref = None
 
@@ -66,17 +127,22 @@ def main():
     except (OSError, ValueError):
         local = {"versao": "0"}
 
+    limpar()  # tira o cabeçalho do .bat e desenha o nosso
+    titulo("ROTA NPC · PokeAFK", f"v{local.get('versao', '')}")
+    fraco("Não feche esta janela enquanto estiver jogando.")
+    secao("Atualização")
+
     try:
         remoto = json.loads(baixar("versao.json"))
     except Exception as e:  # sem internet, GitHub fora etc.
-        print(f"[atualizador] não consegui verificar atualizações ({e.__class__.__name__}). Seguindo com a versão atual.")
+        aviso(f"Não consegui ver se tem atualização ({e.__class__.__name__}). Seguindo com a versão atual.")
         return
 
     if num(remoto.get("versao", "0")) <= num(local.get("versao", "0")):
-        print(f"[atualizador] versão {local.get('versao')} — já está atualizado.")
+        ok(f"Versão {local.get('versao')} · já está atualizado.")
         return
 
-    print(f"[atualizador] nova versão {remoto['versao']} (você tem {local.get('versao')}). Baixando...")
+    info(f"Nova versão {c(remoto['versao'], VERDE)} (você tem {local.get('versao')}). Baixando...")
     novos = {}
     for nome, hash_esperado in remoto.get("arquivos", {}).items():
         destino = PASTA / nome
@@ -86,7 +152,7 @@ def main():
             continue  # .bat que já existe pode estar rodando agora: só entrega .bat NOVOS
         dados = baixar(nome)
         if sha(dados) != hash_esperado:
-            print(f"[atualizador] arquivo {nome} veio corrompido; atualização cancelada (tenta de novo depois).")
+            erro(f"Arquivo {nome} veio corrompido; atualização cancelada (tenta de novo depois).")
             return
         novos[nome] = dados
 
@@ -96,16 +162,18 @@ def main():
         tmp = destino.with_name(destino.name + ".novo")
         tmp.write_bytes(dados)
         os.replace(tmp, destino)
-        print(f"[atualizador]   atualizado: {nome}")
+        fraco(f"atualizado: {nome}")
     LOCAL.write_text(json.dumps(remoto, indent=2, ensure_ascii=False), encoding="utf-8")
 
     notas = remoto.get("notas")
-    print(f"[atualizador] pronto! Agora na versão {remoto['versao']}." + (f"\n  Novidades: {notas}" if notas else ""))
+    ok(f"Pronto! Agora na versão {c(remoto['versao'], VERDE)}.")
+    if notas:
+        print("    " + c("Novidades: ", AMARELO) + notas)
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as e:
-        print(f"[atualizador] erro inesperado ({e}). Seguindo com a versão atual.")
+        print(f"  [atualizador] erro inesperado ({e}). Seguindo com a versão atual.")
     sys.exit(0)
