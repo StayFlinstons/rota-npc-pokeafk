@@ -1,10 +1,10 @@
 {
-  "versao": "1.11.1",
+  "versao": "1.11.2",
   "notas": "Remove o CONTAS.bat (o 3-INICIAR ja tem o menu de contas)",
   "arquivos": {
     "rota_npc.py": "e868092537ef07cafeba88aa6312aade300e946969946340275765cd6d592214",
     "pokeafk-rota-npc.user.js": "39b636dc6089272d574cf245ce1f2d99930628286f9b9e87dac69c404a2be300",
     "atualizar.py": "18d1896da8501fa194ea671334b151bcdf8b4e7a7617637ba14309771dbe04ab",
-    "LEIA-ME.txt": "6d665423086ae821f240eb89fa2a40e54b92943926a6c08073e00042fc432039"
+    "LEIA-ME.txt": "ecdeb7bf744b1dd99e4d842979490df611a32a0171ba666742afc4b399ce66a6"
   }
 }
