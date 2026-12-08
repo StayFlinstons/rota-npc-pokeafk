@@ -114,7 +114,7 @@
   }
   const zerarRelogio = () => {
     relogio.acumulado = 0; relogio.desde = null; relogio.concluida = false;
-    stats.vencidos = 0; stats.tentados = 0; stats.derrotas = 0; derrotasSeguidas = 0;
+    stats.vencidos = 0; stats.tentados = 0; stats.derrotas = 0; stats.tempoBatalha = 0; derrotasSeguidas = 0;
   };
   let ultimoNpc = null;
   let ultimoContador = null;
@@ -380,12 +380,12 @@
       return null;
     }, cfg.timeoutLista);
     if (!btn) return 'detalhe não abriu';
-    await pausa();
+    await pausa(0.6);
     if (desabilitado(btn)) return 'bloqueado';
     await clicar(btn);
     const ok = await waitFor(() => !mapaAberto() || porTexto(/VOCE ESTA DIANTE DE/).length, cfg.timeoutTeleporte);
     if (!ok) return 'teleporte não aconteceu';
-    await pausa(2);
+    await pausa(2); // garantia: o jogo termina de trocar de mapa (o desafiar() ainda espera o ícone parar)
     return null;
   }
 
@@ -542,7 +542,7 @@
   async function clicarLutar() {
     const btn = await waitFor(() => porTexto(exato(cfg.botaoLutar)).filter(e => !desabilitado(e))[0], 4000);
     if (!btn) return false;
-    await pausa();
+    await pausa(0.6);
     await clicar(btn);
     return !!(await waitFor(emBatalha, 10000));
   }
@@ -562,6 +562,13 @@
     // espera o ícone azul aparecer (até 3 s); se não aparecer, o NPC não está desafiável
     const temIcone = await waitFor(() => !mapaAberto() && localizarIcone(), 3000);
     if (!temIcone) return pedeInsignia() ? 'insignia' : 'sem-icone';
+    // espera o ícone ficar parado (câmera terminou de mexer) antes de clicar: no máx. 1,5 s
+    let ant = temIcone;
+    await sleep(120); // compara com uma leitura de outro frame
+    await waitFor(() => {
+      const ic = localizarIcone(); if (!ic) return false;
+      const parado = Math.hypot(ic.x - ant.x, ic.y - ant.y) < 3; ant = ic; return parado;
+    }, 1500, 120);
     const abriu = () => janelaDesafio() || emBatalha() || pedeInsignia();
     for (const [nome, fn] of estrategiasDesafio()) {
       checkRun();
@@ -595,16 +602,17 @@
         if (b) {
           const res = lerResultado();
           log('resultado: ' + ({ vitoria: 'VITÓRIA', derrota: 'DERROTA', '?': '?' })[res] + ' → CONTINUAR');
-          await pausa();
+          await pausa(0.6);
           await clicar(b);
           await waitFor(() => !janelaResultado(), 5000);
           return res;
         }
       }
       // segurança: se a batalha sumiu sem tela de resultado por um tempo, segue em frente
-      semSinal = sinaisBatalha() ? 0 : semSinal + 500;
+      const passo = Math.max(150, vel().poll);
+      semSinal = sinaisBatalha() ? 0 : semSinal + passo;
       if (semSinal >= 8000) return '?';
-      await sleep(500);
+      await sleep(passo);
     }
     return '?';
   }
@@ -616,7 +624,6 @@
       // se iniciou no meio de uma batalha / resultado, termina ela primeiro
       if (emBatalha()) { log('batalha em andamento, aguardando…'); await esperarFimBatalha(); await pausa(); }
       if (!(await abrirMapa(cfg.batalhaMax))) { log('não consegui abrir o mapa'); break; }
-      await pausa();
       const aba = await abrirAbaNpc();
       if (aba !== 'ok') {
         log(aba);
@@ -624,7 +631,9 @@
           '| com "FALTAM":', porTexto(/FALTAM/, { soNaTela: false }).map(e => txt(e)).slice(0, 5));
         await sleep(2000); continue;
       }
-      await pausa();
+      // espera os cards da lista aparecerem (em vez de pausa fixa). Lista vazia NÃO é "rota concluída".
+      if (!(await waitFor(() => lerCards().length > 0, 4000))) { log('lista de NPCs vazia, tentando de novo…'); await sleep(1000); continue; }
+      await pausa(0.3);
 
       const cont = lerContador();
       if (cont) {
@@ -635,7 +644,9 @@
       const npc = await proximoNpc();
       if (!npc) {
         const t = tempoMs();
-        const media = stats.vencidos ? ' · média ' + fmtTempo(t / stats.vencidos) + ' por NPC' : '';
+        const tb = stats.tempoBatalha || 0;
+        const media = stats.vencidos ? ' · média ' + fmtTempo(t / stats.vencidos) + ' por NPC (' +
+          Math.round(100 * tb / Math.max(1, t)) + '% do tempo é a batalha do jogo)' : '';
         const derr = stats.derrotas ? ` · ${stats.derrotas} derrota(s) (dá pra tentar de novo hoje)` : '';
         // REPESCAGEM (1 vez): tenta de novo, UM POR UM, os pulados por falhas que podem ter sido
         // passageiras e os NPCs dos lugares que foram pulados inteiros
@@ -719,7 +730,9 @@
         continue;
       }
       log('batalhando…');
+      const tb = Date.now();
       const resultado = await esperarFimBatalha();
+      stats.tempoBatalha = (stats.tempoBatalha || 0) + (Date.now() - tb);
       if (resultado === 'derrota') {
         stats.derrotas++; derrotasSeguidas++;
         // perder não gasta o dia, mas tentar de novo agora daria no mesmo: pula e segue
@@ -733,7 +746,7 @@
       } else if (resultado === 'vitoria') {
         derrotasSeguidas = 0;
       }
-      await pausa(2);
+      await pausa(1);
     }
     running = false;
     render();
