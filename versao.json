@@ -1,10 +1,10 @@
 {
-  "versao": "1.12.0",
-  "notas": "Fecha sozinho as janelas 'Ja batalhamos hoje' e 'Novo golpe'; ESC quando uma tela desconhecida trava o mapa; NPCs colados: tenta outro ponto do clique",
+  "versao": "1.12.1",
+  "notas": "LEIA-ME resumido",
   "arquivos": {
     "rota_npc.py": "e868092537ef07cafeba88aa6312aade300e946969946340275765cd6d592214",
     "pokeafk-rota-npc.user.js": "dcbfd7e2fa79c0829fbc4fba57e98fd18f67f1a9ec2a1d0d44300a8f3bd171f1",
     "atualizar.py": "18d1896da8501fa194ea671334b151bcdf8b4e7a7617637ba14309771dbe04ab",
-    "LEIA-ME.txt": "f3602808f5098a369ebf39f3c775c6951e216158094ac80e1e4e5dcc1f5f3730"
+    "LEIA-ME.txt": "83b1b3805d0c919d1e81eca0701e7e3cdc9b11e2a2b88e14c2c43353832b3c21"
   }
 }

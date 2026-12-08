@@ -1,181 +1,66 @@
 ﻿===========================================================
             ROTA DE NPC AUTOMÁTICA - POKEAFK
 ===========================================================
+Faz a rota de NPCs do dia sozinho: teleporta, luta, clica em
+CONTINUAR e vai pro próximo até acabar. Funciona em qualquer
+monitor e NÃO usa o seu mouse (dá pra usar o PC enquanto roda).
 
-O QUE FAZ
----------
-Faz a rota de NPCs do dia sozinho:
-  abre o mapa > aba NPCs > escolhe um NPC com "Desafiar" >
-  Teleportar até lá > clica no NPC > LUTAR > espera a batalha >
-  CONTINUAR > próximo NPC... até acabar os NPCs disponíveis.
+PRECISA
+-------
+- Brave, Chrome ou Edge.
+- Python: https://www.python.org/downloads/
+  >>> Na instalação, MARQUE "Add Python to PATH".
 
-- Funciona em qualquer tamanho de monitor/resolução.
-- NÃO usa o seu mouse: os cliques vão direto pra janela do jogo,
-  então você pode usar outras coisas no PC enquanto roda.
+INSTALAR (1ª vez)
+-----------------
+1) Extraia o .zip numa pasta (não rode de dentro do .zip).
+2) 1-INSTALAR.bat   -> espere terminar.
+3) 2-LOGIN.bat      -> faça login no jogo e FECHE o navegador.
+   (Perfil separado: não mexe no seu navegador normal.)
 
+USAR (todo dia)
+---------------
+1) 3-INICIAR.bat    -> abre o jogo já logado.
+   Não feche a janela preta enquanto joga.
+2) No jogo, aperte F8 (ou "Iniciar" no painel). F8 de novo pausa.
+3) Pra encerrar, feche o navegador.
 
-O QUE VOCÊ PRECISA
-------------------
-1) Um destes navegadores: BRAVE, CHROME ou EDGE
-   (o Edge já vem no Windows, então quase todo mundo tem).
-   Se tiver mais de um, o macro usa nesta ordem:
-   Brave > Chrome > Edge.
-   Quer outro? Use o ESCOLHER-NAVEGADOR.bat (veja mais abaixo).
-2) PYTHON instalado (https://www.python.org/downloads/)
-   >>> IMPORTANTE: na instalação do Python, MARQUE a caixinha
-       "Add Python to PATH" (fica embaixo na primeira tela).
-
-
-INSTALAÇÃO (só na primeira vez)
--------------------------------
-1) Extraia o .zip numa pasta (ex.: Área de Trabalho\RotaNPC).
-   Não rode de dentro do .zip!
-
-2) Dê dois cliques em  1-INSTALAR.bat
-   (instala o que o programa precisa; espere terminar)
-
-   (Opcional) Quer escolher o navegador? Rode agora o
-   ESCOLHER-NAVEGADOR.bat (explicado mais abaixo).
-
-3) Dê dois cliques em  2-LOGIN.bat
-   - Abre uma janela do navegador no PokeAFK.
-   - Faça login na sua conta normalmente.
-   - Depois FECHE essa janela.
-   (O login fica salvo. Essa janela usa um perfil separado do seu
-    navegador normal: seus favoritos/senhas não são mexidos, e os
-    dois podem ficar abertos ao mesmo tempo.)
-
-
-COMO USAR (todo dia)
---------------------
-1) Dê dois cliques em  3-INICIAR.bat
-   - Abre o navegador já logado no jogo.
-   - Aparece o painel "⚔ Rota NPC" no canto inferior direito.
-   - NÃO feche a janela preta enquanto estiver usando.
-
-2) ENSINAR (só na primeira vez):
-   a) Abra o mapa (M) > NPCs > escolha um NPC com "Desafiar"
-      > "Teleportar até lá".
-   b) Com o ícone AZUL de espadinhas em cima do NPC, clique em
-      "🎯 Ensinar" no painel.
-   c) Clique no ÍCONE AZUL de espadas.
-   d) Clique no CORPO do NPC (o bonequinho).
-   O painel mostra "NPC ensinado ✔". Pronto, não precisa mais.
-
-3) Aperte F8 (ou "▶ Iniciar") para começar.
-   Aperte F8 de novo para pausar.
-
-4) Para encerrar, é só fechar a janela do navegador.
-
+Ele se atualiza sozinho toda vez que você abre o 3-INICIAR.
 
 VÁRIAS CONTAS (até 5)
 ---------------------
-Tudo pelo 3-INICIAR.bat.
-   - Com SÓ 1 conta: ele mostra "Abrindo a Conta 1 em 4 segundos"
-     e abre sozinho. (Apertando qualquer tecla nesses 4 s abre o
-     menu abaixo, pra logar uma conta nova.)
-   - Com 2 ou mais contas: ele PERGUNTA quais abrir:
-       Enter    abre TODAS as contas logadas
-       1        abre só a Conta 1
-       1 3      abre só as Contas 1 e 3  (ou 2,3  etc.)
-       L        faz o login de uma conta nova (1 a 5)
-       S        sair
+- Conta nova: no 3-INICIAR aperte uma tecla (ou, com 2+ contas,
+  já aparece o menu) > L > número da conta > faça o login.
+- Com 2+ contas ele pergunta quais abrir:
+  Enter = todas · 1 = só a Conta 1 · 1 3 = Contas 1 e 3.
+- Em cada janela do jogo aperte F8. Em PC fraco, muitas contas
+  juntas deixam tudo lento.
 
-- A conta que você já usava é a CONTA 1.
-- Conta nova: no menu escolha L, digite o número (ex.: 2), faça o
-  login com a outra conta do jogo e FECHE a janela. Pronto: da
-  próxima vez ela já aparece na lista.
-- Contas novas já funcionam sem o ENSINAR (o painel mostra
-  "ícone: padrão ✔"). Só faça o ENSINAR se ele errar o clique.
-- Cada conta abre em uma janela do jogo + uma janela preta própria.
-  O painel mostra "Rota NPC · Conta X" pra você saber qual é qual.
-- Em cada janela do jogo aperte F8 para iniciar.
-- As janelas podem ficar uma atrás da outra: o macro continua
-  rodando mesmo sem estar na frente.
-- Cada conta abre um navegador inteiro: em PC fraco, 2 ou 3
-  contas juntas podem deixar tudo lento.
+PAINEL
+------
+- Velocidade: Normal, Rápida (padrão) ou Turbo. Se errar
+  cliques, use uma mais lenta.
+- Ensinar: só se ele errar o clique no NPC. Vá num NPC com o
+  ícone azul, clique em Ensinar, depois no ícone e depois no NPC.
+- Limpar: esquece o ensinado e os NPCs pulados/fechados.
 
+O QUE ELE RESOLVE SOZINHO
+-------------------------
+- NPC sem insígnia: pula, e lembra pra não perder tempo depois.
+  Quando você ganhar a insígnia, ele percebe e volta a fazer.
+- No fim, tenta de novo os NPCs que pulou (repescagem).
+- Derrota: pula o NPC. 3 derrotas seguidas = para (cure o time).
+- Janelas "Já batalhamos hoje", "Novo golpe" e telas que travam
+  o mapa: fecha sozinho (o golpe dá pra aprender depois).
 
-ATUALIZAÇÃO AUTOMÁTICA
-----------------------
-Toda vez que você abre pelo 3-INICIAR.bat, antes de abrir o jogo
-ele confere no GitHub se tem versão nova e baixa sozinho.
-Na janela preta aparece "[atualizador] ...". Sem internet, ele
-só abre com a versão que você já tem.
-Página do macro: https://github.com/StayFlinstons/rota-npc-pokeafk
+PROBLEMAS
+---------
+- "Python não encontrado": reinstale marcando "Add to PATH".
+- Abriu deslogado / erro de login do Google: faça o login
+  SEMPRE pelo 2-LOGIN.bat.
+- Clica no lugar errado: Limpar e Ensinar de novo.
+- Quer outro navegador (ex.: o jogo trava no Brave)? Rode o
+  ESCOLHER-NAVEGADOR.bat e depois o 2-LOGIN.bat de novo.
 
-
-DICAS
------
-- VELOCIDADE: clique no botão "Velocidade" do painel para trocar
-  entre 🐢 Normal, 🐇 Rápida (padrão) e ⚡ Turbo. A escolha fica
-  salva. Se no Turbo ele começar a errar cliques (PC mais lento),
-  volte pra Rápida ou Normal. A batalha em si não acelera (é o
-  tempo do jogo).
-- Não clique no jogo enquanto o macro roda (pause com F8 antes).
-- Deixe a janela do jogo visível (não minimize): o navegador
-  deixa abas escondidas mais lentas e o macro pode se perder.
-- "♻ Limpar" apaga o que foi ensinado e a lista de NPCs pulados.
-- O log no painel mostra o que ele está fazendo.
-- Janelas do jogo que aparecem no meio ("Já batalhamos hoje",
-  "Novo golpe"...) ele fecha sozinho. O "Novo golpe" é só fechado:
-  dá pra aprender o golpe depois pelo jogo. Se abrir uma tela que
-  ele não conhece e travar o mapa, ele aperta ESC pra fechar.
-- NPCs bloqueados (sem insígnia) são pulados automaticamente.
-- No fim da rota ele faz uma REPESCAGEM: tenta de novo, um por um,
-  os NPCs que pulou (falhas passageiras não ficam pra trás).
-- NPCs FECHADOS (dá pra teleportar mas não dá pra desafiar, ex.:
-  ginásio sem a insígnia) ficam anotados: nas próximas rotas ele
-  não perde tempo com eles, só testa 1 por lugar pra ver se já
-  liberou. Ganhou a insígnia? Ele percebe sozinho e libera.
-  (♻ Limpar esquece a lista de fechados.)
-- Se ele não achar o ícone azul em 5 lugares seguidos, o painel
-  PERGUNTA o motivo:
-    🔒 "Sim, falta insígnia" = os NPCs estão mesmo sem o ícone
-       azul no jogo. Ele pula esses lugares e continua, e não
-       pergunta mais (até você clicar em ♻ Limpar).
-    🐞 "Não, tem ícone — está bugado" = o ícone aparece mas ele
-       não enxerga. Abre o ENSINAR: vá num NPC COM o ícone azul e
-       faça os 2 cliques.
-- DERROTA: se perder para um NPC, ele pula esse NPC e segue
-  (perder não gasta o dia: dá pra tentar de novo depois, com o
-  time mais forte — é só iniciar de novo).
-  Se perder 3 batalhas SEGUIDAS, o macro para sozinho: provavelmente
-  o time está fraco ou desmaiado. Cure/fortaleça e aperte F8.
-
-
-PROBLEMAS COMUNS
-----------------
-- "Python não encontrado": reinstale o Python marcando
-  "Add Python to PATH".
-- O jogo abriu deslogado: rode o 2-LOGIN.bat de novo.
-- "Não foi possível fazer o login" do Google: faça o login SEMPRE
-  pelo 2-LOGIN.bat, nunca pela janela do 3-INICIAR.bat.
-- Clica no lugar errado / não abre o "Desafio de Batalha":
-  clique em "♻ Limpar" e faça o ENSINAR de novo.
-- "Nenhum navegador encontrado": o Brave/Chrome/Edge tem que
-  estar instalado no local padrão (C:\Program Files\...).
-
-
-QUERO USAR UM NAVEGADOR ESPECÍFICO
-----------------------------------
-Ex.: você usa o Brave pra tudo, mas o jogo trava nele e quer
-rodar o macro no Chrome.
-
-1) Dê dois cliques em  ESCOLHER-NAVEGADOR.bat
-2) Ele lista os navegadores instalados. Digite o número
-   (ex.: o do Chrome) e aperte Enter.
-   A escolha fica salva: o 2-LOGIN e o 3-INICIAR passam a usar
-   sempre esse navegador. (Opção 0 = volta pro automático.)
-3) Rode o 2-LOGIN.bat de novo e faça o ENSINAR de novo
-   (cada navegador tem seu próprio login e seu próprio ENSINAR).
-
-Faça isso ANTES do 2-LOGIN se já souber qual quer usar.
-
-
-AVISO
------
-Use por sua conta e risco. O jogo pode não permitir macros e a
-sua conta pode ser punida. Se o jogo mudar os textos dos botões
-("Teleportar até lá", "Lutar", "Continuar"...), o macro pode parar
-de funcionar até ser atualizado.
+Página: https://github.com/StayFlinstons/rota-npc-pokeafk
+Use por sua conta e risco: o jogo pode não permitir macros.
