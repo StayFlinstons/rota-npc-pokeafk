@@ -220,7 +220,7 @@
     await clickAt(x, y, topo && (b.contains(topo) || topo.contains(b)) ? topo : b);
   }
 
-  const KEYS = { KeyM: ['m', 77], Space: [' ', 32], Enter: ['Enter', 13], KeyE: ['e', 69], Escape: ['Escape', 27] };
+  const KEYS = { KeyZ: ['z', 90], KeyM: ['m', 77], Space: [' ', 32], Enter: ['Enter', 13], KeyE: ['e', 69], Escape: ['Escape', 27] };
   async function tecla(code) {
     if (typeof window.__rotaKey === 'function') { await window.__rotaKey(code); return; }
     const [key, kc] = KEYS[code] || [code, 0];
@@ -566,7 +566,16 @@
       const ic = localizarIcone(); if (!ic) return false;
       return clicarNpcAbaixoDoIcone(ic, f, lado);
     }];
-    for (const [f, lado] of pontos) est.push(pontoClique(f, lado));
+    pontos.forEach(([f, lado], i) => {
+      est.push(pontoClique(f, lado));
+      // Z = interagir com o NPC da frente (o jogo não exige clicar nele). Vem logo depois do 1º clique:
+      // resolve quando algo está em cima do NPC. Se pegar o NPC vizinho, cai no "Já batalhamos hoje".
+      if (i === 0) est.push(['tecla Z (interagir)', async () => {
+        if (mapaAberto()) return false;
+        await fecharPopups();
+        await tecla('KeyZ'); return true;
+      }]);
+    });
     // 2ª rodada depois de esperar: pokémon e jogadores andam, o NPC pode ficar livre
     est.push(pontoClique(1, 0, 3000), pontoClique(0.75, 0), pontoClique(0.55, 0));
     est.push(['botão de texto', async () => {
