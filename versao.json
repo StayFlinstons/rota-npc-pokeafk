@@ -1,10 +1,10 @@
 {
-  "versao": "1.14.0",
-  "notas": "Usa a tecla Z (interagir) quando o clique no NPC nao abre o desafio (ex.: pokemon em cima do NPC)",
+  "versao": "2.0.0",
+  "notas": "v2: desafia com a tecla Z (sem clicar no NPC); remove o Ensinar e funções antigas; código mais limpo",
   "arquivos": {
-    "rota_npc.py": "e868092537ef07cafeba88aa6312aade300e946969946340275765cd6d592214",
-    "pokeafk-rota-npc.user.js": "ad9c1193d767f27011560d314f501e944975336c7ba86ce2ee0bbbb93f36effc",
+    "rota_npc.py": "36755cc2f5ae3c4e2c4dcaa59d441ba46005f5f0b05a4fa9da3007822169ca37",
+    "pokeafk-rota-npc.user.js": "91cca2ffa43bd5f8131fb405530e9af25f7da3e6927ac9441bb7051c3b8e3274",
     "atualizar.py": "18d1896da8501fa194ea671334b151bcdf8b4e7a7617637ba14309771dbe04ab",
-    "LEIA-ME.txt": "83b1b3805d0c919d1e81eca0701e7e3cdc9b11e2a2b88e14c2c43353832b3c21"
+    "LEIA-ME.txt": "41cfc00017b837d9e67c3471a3533f252c94631085e7796caee052647a77af45"
   }
 }

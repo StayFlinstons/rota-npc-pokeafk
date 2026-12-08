@@ -140,7 +140,7 @@ NAVEGADORES = {
 }
 NOMES = {"brave": "Brave", "chrome": "Chrome", "edge": "Edge"}
 
-TECLAS = {"KeyM": "m", "Space": " ", "Enter": "Enter", "KeyE": "e", "Escape": "Escape"}
+TECLAS = {"KeyZ": "z", "KeyM": "m", "Escape": "Escape"}
 
 
 ESCOLHA = PASTA / "navegador.txt"  # criado pelo ESCOLHER-NAVEGADOR.bat
@@ -196,7 +196,7 @@ def escolher():
         n = nomes[int(r) - 1]
         ESCOLHA.write_text(n, encoding="utf-8")
         ok(f"Pronto: o macro vai usar o {c(NOMES[n], BRANCO)}.")
-    fraco("Se for a 1ª vez neste navegador, rode o 2-LOGIN.bat e faça o ENSINAR de novo.")
+    fraco("Se for a 1ª vez neste navegador, rode o 2-LOGIN.bat de novo.")
 
 
 def achar_navegador(forcado=None):
@@ -226,7 +226,7 @@ ARGS_SEM_CONGELAR = [
 
 
 def caminho_perfil(nome, conta=1):
-    # cada navegador e cada conta tem seu perfil (login, "Ensinar" e velocidade separados).
+    # cada navegador e cada conta tem seu perfil (login, velocidade e NPCs fechados separados).
     # A conta 1 usa o perfil de sempre, então quem já usava não perde o login.
     return BASE_PERFIL / (f"perfil-{nome}" if conta == 1 else f"perfil-{nome}-conta{conta}")
 
@@ -283,7 +283,6 @@ async def main(forcado=None, conta=1):
         secao("No jogo")
         info(f"Painel {c('Rota NPC', BRANCO)} no canto da tela")
         info(f"{c('F8', AMARELO)} = iniciar / pausar")
-        info(f"{c('Ensinar', AMARELO)} só se ele errar o clique no NPC")
         print()
         fraco(f"Não feche esta janela. Para encerrar, feche o {NOMES[nome]}.")
         fraco("Abriu deslogado? Feche e faça o login de novo (2-LOGIN.bat).")

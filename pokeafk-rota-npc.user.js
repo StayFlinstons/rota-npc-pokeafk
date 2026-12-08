@@ -1,25 +1,12 @@
-// ==UserScript==
-// @name         PokeAFK – Rota de NPC automática
-// @namespace    pokeafk-rota-npc
-// @version      1.0.0
-// @description  Abre o mapa, percorre a lista de NPCs, teleporta até os disponíveis e desafia sozinho.
-// @match        *://pokeafk.io/*
-// @match        *://*.pokeafk.io/*
-// @grant        none
-// @run-at       document-idle
-// ==/UserScript==
-
 /*
- * Como funciona (independente de resolução/zoom/navegador):
- *  - NÃO usa coordenadas fixas de tela. Encontra os elementos pelo TEXTO
- *    ("NPCs", "Desafiar", "Teleportar até lá", "Nv. 34"...) e clica no centro
- *    real de cada um, calculado na hora com getBoundingClientRect().
- *  - O único ponto que pode depender do jogo é o ícone azul de espadas em
- *    cima do NPC. Para ele o script tenta, em ordem:
- *      1) o alvo que você "ensinou" (botão 🎯 no painel);
- *      2) qualquer ícone na página com nome/classe de espada/batalha;
- *      3) botões de texto tipo "Batalhar/Desafiar/Lutar";
- *      4) teclas de interação (Espaço, Enter, E).
+ * ROTA NPC · PokeAFK  (v2: desafia com a tecla Z)
+ *
+ * Injetado pelo rota_npc.py (Playwright). Os cliques e teclas vão pelo próprio navegador
+ * (eventos de verdade, sem usar o seu mouse).
+ *  - Acha tudo pelo TEXTO da tela ("NPCs", "Desafiar", "Teleportar até lá", "Lutar"...) e clica
+ *    no centro real do elemento: funciona em qualquer resolução/zoom.
+ *  - Pra desafiar o NPC aperta Z (interagir) logo depois do teleporte: não precisa achar o boneco.
+ *  - O ícone azul de espadas (lido do canvas) só serve pra saber se o NPC está liberado.
  *
  * Atalho: F8 liga/desliga.
  */
@@ -35,16 +22,13 @@
     passo: 500,                  // pausa entre ações (ms)
     timeoutLista: 8000,
     timeoutTeleporte: 10000,
-    timeoutInicioBatalha: 3000,  // por estratégia de clique
-    esperaMinBatalha: 4000,
+    timeoutInicioBatalha: 3000,  // espera a janela de desafio depois do Z
     batalhaMax: 300000,          // 5 min no máximo por batalha
     maxTentativas: 2,            // tentativas por NPC antes de pular
     maxDerrotasSeguidas: 3,      // para o macro depois de X derrotas seguidas (time fraco/desmaiado)
     teclaMapa: 'KeyM',
-    // teclas NÃO são usadas pra desafiar: o Espaço abre o painel "Combate" dos golpes e confundia o macro
-    teclasInteragir: [],
-    // textos que só aparecem DURANTE a batalha (HUD: botão "Desistir", painel "Combate")
-    // (o painel "Combate" dos golpes aparece fora de batalha também, então não serve de sinal)
+    teclaInteragir: 'KeyZ',      // Z = interagir com o NPC da frente
+    // texto que só aparece DURANTE a batalha contra NPC (o painel "Combate" aparece fora dela também)
     sinaisBatalha: ['DESISTIR'],
     // janela "Desafio de Batalha" -> botão "Lutar"
     tituloDesafio: /DESAFIO DE BATALHA/,
@@ -52,8 +36,6 @@
     // janela "Resultado da Batalha" -> botão "Continuar"
     tituloResultado: /RESULTADO DA BATALHA/,
     botoesFimBatalha: ['CONTINUAR'],
-    botoesDesafio: ['BATALHAR', 'DESAFIAR', 'ENFRENTAR', 'INICIAR BATALHA'],
-    alvoEnsinado: null,
   };
 
   // velocidade: f = multiplicador das pausas, poll = de quanto em quanto tempo olha a tela (ms)
@@ -63,21 +45,18 @@
     turbo: { nome: '⚡ Turbo', f: 0.25, poll: 100 },
   };
 
-  // salvos: alvo ensinado, velocidade, "sem ícone = sem insígnia" e NPCs fechados; o resto vem dos DEFAULTS
+  // salvos: velocidade e NPCs fechados; o resto sempre vem dos DEFAULTS
   const loadCfg = () => {
-    const c = { ...DEFAULTS, velocidade: 'rapida' };
+    const c = { ...DEFAULTS, velocidade: 'rapida', fechados: [] };
     try {
       const s = JSON.parse(localStorage.getItem(STORE) || '{}');
-      c.alvoEnsinado = s.alvoEnsinado || null;
       if (VELOCIDADES[s.velocidade]) c.velocidade = s.velocidade;
-      c.semIconeEhInsignia = !!s.semIconeEhInsignia;
-      c.fechados = Array.isArray(s.fechados) ? s.fechados : [];
+      if (Array.isArray(s.fechados)) c.fechados = s.fechados;
     } catch {}
     return c;
   };
   const saveCfg = () => {
-    try { localStorage.setItem(STORE, JSON.stringify({ alvoEnsinado: cfg.alvoEnsinado, velocidade: cfg.velocidade,
-      semIconeEhInsignia: !!cfg.semIconeEhInsignia, fechados: cfg.fechados || [] })); } catch {}
+    try { localStorage.setItem(STORE, JSON.stringify({ velocidade: cfg.velocidade, fechados: cfg.fechados || [] })); } catch {}
   };
   let cfg = loadCfg();
   const vel = () => VELOCIDADES[cfg.velocidade] || VELOCIDADES.normal;
@@ -97,7 +76,6 @@
     return (h ? h + ':' + p(m) : m) + ':' + p(s % 60);
   };
   let derrotasSeguidas = 0;
-  const lugaresSemIcone = new Set();  // lugares seguidos onde não achou o ícone
   const semIconePorLocal = new Map(); // lugar -> nº de NPCs que falharam (sem ícone / pediu insígnia)
   const locaisComSucesso = new Set(); // lugares onde já conseguiu desafiar alguém: nunca bloqueia
   let repescagemFeita = false;        // repescagem: tenta 1 a 1 o que foi pulado, sem bloquear lugar
@@ -184,54 +162,23 @@
   }
 
   /*
-   * Clique REAL: quando o script roda pelo lançador em Python (rota_npc.py), ele expõe
-   * window.__rotaClick / window.__rotaKey, que mandam o clique pelo próprio navegador
-   * (evento confiável, igual a um clique de verdade, sem mexer no seu mouse).
-   * Sem o lançador, cai no clique simulado (que o jogo pode ignorar).
+   * Clique e tecla REAIS: o rota_npc.py expõe window.__rotaClick / window.__rotaKey, que mandam o
+   * evento pelo próprio navegador (o jogo ignora eventos simulados por script).
    */
-  const temReal = () => typeof window.__rotaClick === 'function';
-  async function clickAt(x, y, alvo) {
-    if (temReal()) {
-      host.style.pointerEvents = 'none';           // painel não pode "roubar" o clique
-      try { await window.__rotaClick(Math.round(x), Math.round(y)); }
-      finally { host.style.pointerEvents = ''; }
-      return;
-    }
-    const t = alvo || document.elementFromPoint(x, y);
-    if (!t) return;
-    const base = { bubbles: true, cancelable: true, composed: true, view: window,
-      clientX: x, clientY: y, screenX: x + screenX, screenY: y + screenY };
-    const p = { ...base, pointerId: 1, pointerType: 'mouse', isPrimary: true };
-    t.dispatchEvent(new PointerEvent('pointerover', p));
-    t.dispatchEvent(new PointerEvent('pointermove', p));
-    t.dispatchEvent(new PointerEvent('pointerdown', { ...p, button: 0, buttons: 1 }));
-    t.dispatchEvent(new MouseEvent('mousedown', { ...base, button: 0, buttons: 1 }));
-    t.dispatchEvent(new PointerEvent('pointerup', { ...p, button: 0, buttons: 0 }));
-    t.dispatchEvent(new MouseEvent('mouseup', { ...base, button: 0, buttons: 0 }));
-    t.dispatchEvent(new MouseEvent('click', { ...base, button: 0, buttons: 0 }));
+  async function clickAt(x, y) {
+    host.style.pointerEvents = 'none';           // o painel não pode "roubar" o clique
+    try { await window.__rotaClick(Math.round(x), Math.round(y)); }
+    finally { host.style.pointerEvents = ''; }
   }
   async function clicar(el) {
     const b = clicavel(el);
     b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     const r = b.getBoundingClientRect();
     const x = r.left + r.width / 2, y = r.top + r.height / 2;
-    // clica no que realmente está por cima naquele ponto (se for parte do mesmo botão)
-    const topo = document.elementFromPoint(x, y);
-    await clickAt(x, y, topo && (b.contains(topo) || topo.contains(b)) ? topo : b);
+    await clickAt(x, y);
   }
 
-  const KEYS = { KeyZ: ['z', 90], KeyM: ['m', 77], Space: [' ', 32], Enter: ['Enter', 13], KeyE: ['e', 69], Escape: ['Escape', 27] };
-  async function tecla(code) {
-    if (typeof window.__rotaKey === 'function') { await window.__rotaKey(code); return; }
-    const [key, kc] = KEYS[code] || [code, 0];
-    const alvo = document.querySelector('canvas') || document.body;
-    for (const tipo of ['keydown', 'keyup']) {
-      const ev = new KeyboardEvent(tipo, { key, code, bubbles: true, cancelable: true, composed: true });
-      Object.defineProperty(ev, 'keyCode', { get: () => kc });
-      Object.defineProperty(ev, 'which', { get: () => kc });
-      alvo.dispatchEvent(ev);
-    }
-  }
+  const tecla = (code) => window.__rotaKey(code);
 
   /* ============================ JOGO ============================ */
   const mapaAberto = () => porTexto(/^MAPA/).length > 0 && porTexto(/^HUNTS ?\d*$/).length > 0;
@@ -304,9 +251,6 @@
     for (let i = 0; i < 3; i++) {
       await clicar(aba);
       if (await waitFor(listaNpcAberta, cfg.timeoutLista / 2)) return 'ok';
-      const b = clicavel(aba);
-      if (!temReal() && b.click) b.click(); // 2ª forma de clicar (só no modo simulado)
-      if (await waitFor(listaNpcAberta, 1500)) return 'ok';
     }
     return 'cliquei em NPCs mas a lista não foi reconhecida';
   }
@@ -425,59 +369,9 @@
     return null;
   }
 
-  /* -------- desafio (ícone azul de espadas) -------- */
-  const barraMsg = () => { const e = porTexto(/VOCE (ESTA DIANTE DE|FOI AO)/)[0]; return e ? txt(e) : ''; };
+  /* -------- ícone azul de espadas (só pra saber se o NPC está liberado) -------- */
   const sinaisBatalha = () => porTexto(exato(cfg.sinaisBatalha)).length > 0;
-
-  function assinatura(el) {
-    return {
-      tag: el.tagName,
-      cls: [...el.classList].filter(c => !/(active|hover|focus|\d{4,})/i.test(c)).slice(0, 4),
-      src: (el.getAttribute('src') || '').split('/').pop().split('?')[0],
-      title: el.getAttribute('title'), alt: el.getAttribute('alt'), aria: el.getAttribute('aria-label'),
-    };
-  }
-  function bateAssinatura(el, s) {
-    if (el.tagName !== s.tag) return false;
-    if (!s.cls.every(c => el.classList.contains(c))) return false;
-    if (s.src && !(el.getAttribute('src') || '').includes(s.src)) return false;
-    for (const k of ['title', 'alt']) if (s[k] && el.getAttribute(k) !== s[k]) return false;
-    if (s.aria && el.getAttribute('aria-label') !== s.aria) return false;
-    return true;
-  }
-  const maisPertoDoCentro = (els) => {
-    const cx = innerWidth / 2, cy = innerHeight / 2;
-    return els.sort((a, b) => {
-      const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
-      return Math.hypot(ra.x + ra.width / 2 - cx, ra.y + ra.height / 2 - cy) -
-             Math.hypot(rb.x + rb.width / 2 - cx, rb.y + rb.height / 2 - cy);
-    })[0];
-  };
-
-  /* ---- localizar o ícone azul (em HTML ou desenhado no canvas) ---- */
-  const DY_PADRAO = 1.6; // NPC fica ~1,6x a altura do ícone abaixo do centro do ícone
-  // Ensinar PADRÃO (medido no jogo): ícone azul cor 40,124,224 desenhado no canvas e o NPC
-  // ~3,4 alturas do ícone abaixo dele. É igual em qualquer conta/tela, então contas novas já
-  // funcionam sem o 🎯 Ensinar. Se a pessoa ensinar, o ensinado dela vale no lugar deste.
-  const ALVO_PADRAO = { v: 2, icone: { tipo: 'canvas', cor: [40, 124, 224], h: 16, rx: -48, ry: -68 }, npc: { dx: 0, dy: 3.4 } };
-  const ensinado = () => cfg.alvoEnsinado && cfg.alvoEnsinado.v === 2;
-  const alvo = () => (ensinado() ? cfg.alvoEnsinado : ALVO_PADRAO);
-
-  function iconeHeuristico() {
-    const re = /sword|espad|battle|batalh|fight|desafi|duel/i;
-    const els = [...document.querySelectorAll('img,svg,div,span,i')].filter(e => {
-      if (e === host || e.closest('canvas')) return false;
-      const c = e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className;
-      const s = [c, e.getAttribute('src'), e.getAttribute('alt'), e.getAttribute('title'), e.getAttribute('aria-label')].join(' ');
-      return re.test(s) && naTela(e);
-    });
-    return maisPertoDoCentro(els) || null;
-  }
-
-  function iconeDom(sig) {
-    const els = [...document.getElementsByTagName(sig.tag)].filter(e => bateAssinatura(e, sig) && naTela(e));
-    return maisPertoDoCentro(els) || null;
-  }
+  const COR_ICONE = [40, 124, 224]; // azul do ícone, medido no jogo
 
   /** Lê pixels do canvas do jogo (null se o navegador não deixar, ex.: WebGL). */
   function pixelsCanvas(cv) {
@@ -492,13 +386,6 @@
       for (let i = 0; i < d.data.length; i += 4 * 997) if (d.data[i + 3] && (d.data[i] || d.data[i + 1] || d.data[i + 2])) { algo = true; break; }
       return algo ? d : null;
     } catch { return null; }
-  }
-  function corEm(cv, x, y) {
-    const d = pixelsCanvas(cv); if (!d) return null;
-    const r = cv.getBoundingClientRect(), s = cv.width / r.width;
-    const px = Math.round((x - r.left) * s), py = Math.round((y - r.top) * s);
-    const i = (py * d.width + px) * 4;
-    return [d.data[i], d.data[i + 1], d.data[i + 2]];
   }
   /** Procura no canvas manchas da cor do ícone; devolve o centro (em px de tela) da mais perto do centro. */
   function iconeCanvas(cv, cor) {
@@ -526,64 +413,11 @@
     return melhor;
   }
 
-  /** Clica no NPC: acha o ícone e clica abaixo dele (escala pelo tamanho do ícone = responsivo). */
-  async function clicarNpcAbaixoDoIcone(icone, fatorDy = 1, ladoDx = 0) {
-    const a = alvo();
-    const dx = (a ? a.npc.dx : 0) + ladoDx, dy = (a ? a.npc.dy : DY_PADRAO) * fatorDy;
-    const x = icone.x + dx * icone.h, y = icone.y + dy * icone.h;
-    await clickAt(x, y);
-    return true;
-  }
-
+  /** {x,y,h} do ícone azul mais perto do centro · null = não tem · {ilegivel} = não deu pra ler a tela */
   function localizarIcone() {
-    const a = alvo();
-    let el = null;
-    if (a && a.icone.tipo === 'dom') el = iconeDom(a.icone.sig);
-    if (!el && !(a && a.icone.tipo === 'canvas')) el = iconeHeuristico();
-    if (el) { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height }; }
-    if (a && a.icone.tipo === 'canvas') {
-      const cv = document.querySelector('canvas');
-      if (cv && a.icone.cor) {
-        const m = iconeCanvas(cv, a.icone.cor); if (m) return m;
-        if (pixelsCanvas(cv)) return null; // dá pra ler a tela e NÃO tem ícone azul
-      }
-      // último recurso (tela ilegível): posição relativa ao centro gravada no ensino
-      return { x: innerWidth / 2 + a.icone.rx, y: innerHeight / 2 + a.icone.ry, h: a.icone.h };
-    }
-    return null;
-  }
-
-  function estrategiasDesafio() {
-    const est = [];
-    // NPCs colados: além de mais pra cima/baixo, tenta um pouco mais pra cima "dentro" do NPC certo
-    // Pontos do NPC pra clicar. Se um pokémon/jogador estiver em cima dele, os pontos dos lados
-    // e da cabeça (logo abaixo do ícone) costumam ficar livres.
-    const pontos = [[1, 0], [0.75, 0], [1.3, 0], [0.55, 0], [0.75, -0.6], [0.75, 0.6], [1, -0.6], [1, 0.6]];
-    const pontoClique = (f, lado, espera) => ['clicar no NPC (abaixo do ícone' + (f === 1 ? '' : ' ×' + f) + (lado ? (lado < 0 ? ', esquerda' : ', direita') : '') + ')', async () => {
-      if (mapaAberto()) return false;
-      await fecharPopups();
-      if (espera) { log('algo parece estar em cima do NPC: esperando sair…'); await sleep(espera); }
-      const ic = localizarIcone(); if (!ic) return false;
-      return clicarNpcAbaixoDoIcone(ic, f, lado);
-    }];
-    pontos.forEach(([f, lado], i) => {
-      est.push(pontoClique(f, lado));
-      // Z = interagir com o NPC da frente (o jogo não exige clicar nele). Vem logo depois do 1º clique:
-      // resolve quando algo está em cima do NPC. Se pegar o NPC vizinho, cai no "Já batalhamos hoje".
-      if (i === 0) est.push(['tecla Z (interagir)', async () => {
-        if (mapaAberto()) return false;
-        await fecharPopups();
-        await tecla('KeyZ'); return true;
-      }]);
-    });
-    // 2ª rodada depois de esperar: pokémon e jogadores andam, o NPC pode ficar livre
-    est.push(pontoClique(1, 0, 3000), pontoClique(0.75, 0), pontoClique(0.55, 0));
-    est.push(['botão de texto', async () => {
-      const el = porTexto(exato(cfg.botoesDesafio)).filter(e => !desabilitado(e))[0];
-      if (!el) return false; await clicar(el); return true;
-    }]);
-    for (const k of cfg.teclasInteragir) est.push(['tecla ' + k, async () => { await tecla(k); return true; }]);
-    return est;
+    const cv = document.querySelector('canvas');
+    if (!cv || !pixelsCanvas(cv)) return { ilegivel: true };
+    return iconeCanvas(cv, COR_ICONE);
   }
 
   const janelaDesafio = () => porTexto(cfg.tituloDesafio).length > 0;
@@ -611,40 +445,33 @@
     if (janelaDesafio()) return (await clicarLutar()) ? 'ok' : 'falhou';
     if (emBatalha()) return 'ok';
     if (pedeInsignia()) return 'insignia';
-    // espera o ícone azul aparecer (até 3 s); se não aparecer, o NPC não está desafiável
+    // Z = interagir com o NPC da frente. O ícone azul só diz se ele está liberado.
     const temIcone = await waitFor(() => !mapaAberto() && localizarIcone(), 3000);
-    if (!temIcone) return pedeInsignia() ? 'insignia' : 'sem-icone';
-    // espera o ícone ficar parado (câmera terminou de mexer) antes de clicar: no máx. 1,5 s
-    let ant = temIcone;
-    await sleep(120); // compara com uma leitura de outro frame
-    await waitFor(() => {
-      const ic = localizarIcone(); if (!ic) return false;
-      const parado = Math.hypot(ic.x - ant.x, ic.y - ant.y) < 3; ant = ic; return parado;
-    }, 1500, 120);
     const abriu = () => janelaDesafio() || emBatalha() || pedeInsignia() || popupJaBatalhou();
-    let n = 0;
-    for (const [nome, fn] of estrategiasDesafio()) {
+    for (let i = 0; i < 3; i++) {
       checkRun();
-      if (!(await fn())) continue;
-      log('tentando desafiar: ' + nome);
-      // o 1º clique espera mais; nos outros a janela, se for abrir, abre rápido
-      if (await waitFor(abriu, n++ ? 2000 : cfg.timeoutInicioBatalha)) {
+      await fecharPopups();
+      log('tentando desafiar: tecla Z' + (i ? ' (de novo)' : ''));
+      await tecla(cfg.teclaInteragir);
+      if (await waitFor(abriu, !temIcone ? 1500 : i ? 2000 : cfg.timeoutInicioBatalha)) {
         if (popupJaBatalhou()) {
-          // clicou num NPC já vencido: se for o próprio NPC, ele já foi; se for o vizinho, tenta outro ponto
           const doProprio = npcAtual && porTexto(/JA BATALHAMOS HOJE/).some(e => txt(e.parentElement || e).includes(npcAtual)) ||
             npcAtual && porTexto(new RegExp('^' + npcAtual.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.?$')).length > 0;
           await fecharPopups();
           if (doProprio) return 'ja-vencido';
-          log('cliquei no NPC do lado (já vencido) → tentando outro ponto');
+          log('o Z pegou o NPC do lado (já vencido)');
+          await sleep(800);
           continue;
         }
         if (janelaDesafio()) { log('janela de desafio → LUTAR'); return (await clicarLutar()) ? 'ok' : 'falhou'; }
         if (emBatalha()) return 'ok';
         return 'insignia';
       }
+      if (!temIcone) break; // sem ícone azul e o Z não abriu nada: NPC fechado
+      await sleep(700);
     }
     await fecharPopups();
-    return 'falhou';
+    return temIcone ? 'falhou' : 'sem-icone';
   }
 
   /** Lê a janela "Resultado da Batalha": 'vitoria' | 'derrota' | '?' */
@@ -721,7 +548,7 @@
           repescagemFeita = true;
           tentarDeNovo.forEach(k => puladas.delete(k));
           const nLocais = locaisBloqueados.size;
-          locaisBloqueados.clear(); semIconePorLocal.clear(); tentativas.clear(); lugaresSemIcone.clear();
+          locaisBloqueados.clear(); semIconePorLocal.clear(); tentativas.clear();
           ultimoScroll = 0; ultimoNpc = null;
           log(`🔁 Repescagem: tentando de novo ${tentarDeNovo.length} NPC(s) pulados e ${nLocais} lugar(es) pulados…`);
           continue;
@@ -776,18 +603,9 @@
         puladas.set(npc.chave, 'sem ícone azul');
         log(npc.nome + ': sem ícone azul → pulando');
         falhaNoLocal(npc, 'NPCs sem ícone (provavelmente falta insígnia)');
-        // sem ícone em 5 LUGARES DIFERENTES seguidos = o macro é que não está enxergando o ícone
-        if (!repescagemFeita) lugaresSemIcone.add(npc.local || npc.chave);
-        // (se o usuário já disse que é falta de insígnia, não para: só vai pulando os lugares)
-        if (lugaresSemIcone.size >= 5 && !cfg.semIconeEhInsignia) {
-          log('❓ Não achei o ícone azul em 5 lugares diferentes seguidos. Está bugado ou falta insígnia? Responda no painel.');
-          perguntar();
-          break;
-        }
         await pausa();
         continue;
       }
-      lugaresSemIcone.clear(); // achou o ícone: o macro está enxergando normalmente
       if (res === 'ok' && npc.local) { locaisComSucesso.add(npc.local); if (sondagem) abrirLocal(npc.local); }
       if (res === 'ja-vencido') {
         puladas.set(npc.chave, 'já vencido hoje');
@@ -795,7 +613,7 @@
         continue;
       }
       if (res !== 'ok') {
-        log('não consegui iniciar a batalha (se repetir, use ♻ Limpar e 🎯 Ensinar)');
+        log('não consegui iniciar a batalha (o Z não abriu o desafio; tento de novo depois)');
         await sleep(1000);
         continue;
       }
@@ -824,11 +642,10 @@
 
   async function start() {
     if (running) return;
-    if ($('ask').style.display !== 'none') { fecharPergunta(); desfazerSemIcone(); } // ignorou a pergunta: tenta tudo de novo
     if (relogio.concluida) {
       // rota nova depois de uma concluída: cronômetro do zero e tenta de novo os que foram pulados
       zerarRelogio();
-      puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); lugaresSemIcone.clear(); semIconePorLocal.clear();
+      puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); semIconePorLocal.clear();
       repescagemFeita = false; sondados.clear();
     }
     running = true; ultimoNpc = null; relogio.desde = Date.now(); render();
@@ -840,81 +657,6 @@
     }
   }
   const stop = () => { running = false; log('parado'); render(); };
-
-  /* ---- pergunta: "sem ícone" em vários lugares = bug ou falta de insígnia? ---- */
-  const perguntar = () => { $('ask').style.display = 'block'; };
-  const fecharPergunta = () => { $('ask').style.display = 'none'; };
-  const desfazerSemIcone = () => { // volta a tentar os NPCs/lugares pulados por "sem ícone"
-    for (const [k, motivo] of [...puladas]) if (motivo === 'sem ícone azul') puladas.delete(k);
-    for (const l of lugaresSemIcone) locaisBloqueados.delete(l);
-    lugaresSemIcone.clear(); semIconePorLocal.clear();
-  };
-  function respostaInsignia() {
-    fecharPergunta();
-    for (const l of lugaresSemIcone) if (!locaisComSucesso.has(l)) locaisBloqueados.add(l); // pula esses lugares inteiros
-    lugaresSemIcone.clear();
-    cfg.semIconeEhInsignia = true; saveCfg();
-    log('🔒 ok: lugares sem ícone azul = falta insígnia. Vou só pulando eles (♻ Limpar desfaz).');
-    start();
-  }
-  function respostaBug() {
-    fecharPergunta();
-    desfazerSemIcone();
-    cfg.semIconeEhInsignia = false; cfg.fechados = []; saveCfg();
-    log('🐞 vamos ensinar de novo: vá até um NPC COM o ícone azul e siga os passos.');
-    ensinar();
-  }
-
-  /* ============================ ENSINAR ============================ */
-  /**
-   * Ensino em 2 cliques (os cliques NÃO chegam ao jogo):
-   *   1) no ícone azul de espadas  -> aprende como achar o ícone
-   *   2) no corpo do NPC           -> aprende onde o NPC fica em relação ao ícone
-   * A distância é guardada em "alturas do ícone", então vale para qualquer tamanho de tela/zoom.
-   */
-  function ensinar() {
-    log('1/2: clique no ÍCONE azul de espadas');
-    let icone = null;
-    const bloquear = (ev) => {
-      if (ev.composedPath().includes(host)) return;
-      ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation();
-    };
-    const tipos = ['pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend'];
-    const handler = (ev) => {
-      if (ev.composedPath().includes(host)) return;
-      bloquear(ev);
-      if (!icone) {
-        let el = ev.target;
-        if (el.tagName === 'CANVAS') {
-          const cor = corEm(el, ev.clientX, ev.clientY);
-          icone = { tipo: 'canvas', cor, x: ev.clientX, y: ev.clientY, h: 32,
-            rx: ev.clientX - innerWidth / 2, ry: ev.clientY - innerHeight / 2 };
-          if (cor) {
-            const m = iconeCanvas(el, cor);
-            if (m && Math.hypot(m.x - ev.clientX, m.y - ev.clientY) < 40) { icone.x = m.x; icone.y = m.y; icone.h = m.h; }
-          }
-          log(cor ? 'ícone no canvas (cor ' + cor.join(',') + ')' : 'ícone no canvas (sem leitura de cor)');
-        } else {
-          while (el.parentElement && el.getBoundingClientRect().height < 14) el = el.parentElement;
-          const r = el.getBoundingClientRect();
-          icone = { tipo: 'dom', sig: assinatura(el), x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height };
-          console.log('[RotaNPC] ícone:', el, el.outerHTML.slice(0, 400));
-          log('ícone: <' + el.tagName.toLowerCase() + '>');
-        }
-        log('2/2: agora clique no CORPO do NPC');
-        return;
-      }
-      window.removeEventListener('pointerdown', handler, true);
-      setTimeout(() => tipos.forEach(t => window.removeEventListener(t, bloquear, true)), 400);
-      const npc = { dx: (ev.clientX - icone.x) / icone.h, dy: (ev.clientY - icone.y) / icone.h };
-      const { x, y, ...iconeSalvo } = icone;
-      cfg.alvoEnsinado = { v: 2, icone: iconeSalvo, npc };
-      saveCfg();
-      log(`aprendido! NPC a ${npc.dy.toFixed(2)}× a altura do ícone abaixo dele. Pode iniciar (F8).`);
-    };
-    window.addEventListener('pointerdown', handler, true);
-    tipos.forEach(t => window.addEventListener(t, bloquear, true));
-  }
 
   /* ============================ PAINEL ============================ */
   const host = document.createElement('div');
@@ -933,26 +675,14 @@
       .st{margin-top:4px;opacity:.85}
       .log{margin-top:6px;max-height:110px;overflow:auto;font-size:.9em;opacity:.8;white-space:pre-wrap}
       .min .body{display:none}
-      .ask{margin-top:6px;padding:6px;border:1px solid #d6a42d;border-radius:8px;background:#3a2f12cc}
-      .ask b{display:block;margin-bottom:4px}
-      .ask button{margin-top:4px;width:100%}
     </style>
     <div class="p">
       <div class="h"><span>⚔ Rota NPC${window.__rotaConta ? ' · Conta ' + window.__rotaConta : ''}</span><button class="g" id="min" style="flex:0">–</button></div>
       <div class="body">
         <div class="row"><button id="go">▶ Iniciar (F8)</button></div>
         <div class="row" style="margin-top:4px">
-          <button class="g" id="teach">🎯 Ensinar</button>
-          <button class="g" id="reset">♻ Limpar</button>
-        </div>
-        <div class="row" style="margin-top:4px">
           <button class="g" id="vel" title="Clique para trocar a velocidade"></button>
-        </div>
-        <div class="ask" id="ask" style="display:none">
-          <b>❓ Não achei o ícone azul de espadas em 5 lugares seguidos.</b>
-          Os NPCs desses lugares estão SEM o ícone azul no jogo?
-          <button id="askIns">🔒 Sim, falta insígnia — pular e continuar</button>
-          <button id="askBug" class="g">🐞 Não, tem ícone — está bugado (Ensinar)</button>
+          <button class="g" id="reset" title="Esquece os NPCs pulados/fechados e zera o cronômetro">♻ Limpar</button>
         </div>
         <div class="tm" id="tm"></div>
         <div class="st" id="st"></div>
@@ -971,10 +701,11 @@
     if (!$('go')) return;
     $('go').textContent = running ? '■ Parar (F8)' : '▶ Iniciar (F8)';
     $('go').className = running ? 's' : '';
-    $('vel').textContent = 'Velocidade: ' + vel().nome;
+    $('vel').textContent = vel().nome;
     const c = ultimoContador ? ` · ${ultimoContador.feitos}/${ultimoContador.total}` : '';
-    const a = (ensinado() ? 'NPC ensinado ✔' : 'ícone: padrão ✔') + (cfg.semIconeEhInsignia ? ' · 🔒 sem ícone = sem insígnia' : '');
-    $('st').textContent = `Vencidos: ${stats.vencidos}${c} · derrotas: ${stats.derrotas} · pulados: ${puladas.size} · ${a}`;
+    const f = (cfg.fechados || []).length;
+    $('st').textContent = `Vencidos: ${stats.vencidos}${c} · derrotas: ${stats.derrotas} · pulados: ${puladas.size}` +
+      (f ? ` · fechados: ${f}` : '');
     $('log').textContent = logs.join('\n');
     renderRelogio();
   }
@@ -985,18 +716,16 @@
   }
   setInterval(() => { if (running) renderRelogio(); }, 1000);
   $('go').onclick = () => (running ? stop() : start());
-  $('teach').onclick = ensinar;
-  $('askIns').onclick = respostaInsignia;
-  $('askBug').onclick = respostaBug;
   $('vel').onclick = () => {
     const ordem = Object.keys(VELOCIDADES);
     cfg.velocidade = ordem[(ordem.indexOf(cfg.velocidade) + 1) % ordem.length];
     saveCfg(); log('velocidade: ' + vel().nome);
   };
   $('reset').onclick = () => {
-    puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); lugaresSemIcone.clear(); semIconePorLocal.clear(); locaisComSucesso.clear(); repescagemFeita = false; sondados.clear(); cfg.fechados = []; cfg.alvoEnsinado = null; cfg.semIconeEhInsignia = false; saveCfg(); fecharPergunta();
+    puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); semIconePorLocal.clear(); locaisComSucesso.clear();
+    repescagemFeita = false; sondados.clear(); cfg.fechados = []; saveCfg();
     if (!running) zerarRelogio();
-    log('lista de pulados, ícone e cronômetro limpos');
+    log('pulados, fechados e cronômetro limpos');
   };
   $('min').onclick = () => shadow.querySelector('.p').classList.toggle('min');
 
@@ -1022,5 +751,6 @@
 
   document.body.appendChild(host);
   render();
-  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado, localizarIcone, perguntar };
+  if (typeof window.__rotaClick !== 'function') log('⚠ Abra pelo 3-INICIAR.bat: sem ele os cliques não funcionam.');
+  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado, localizarIcone };
 })();

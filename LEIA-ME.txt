@@ -1,8 +1,8 @@
 ﻿===========================================================
             ROTA DE NPC AUTOMÁTICA - POKEAFK
 ===========================================================
-Faz a rota de NPCs do dia sozinho: teleporta, luta, clica em
-CONTINUAR e vai pro próximo até acabar. Funciona em qualquer
+Faz a rota de NPCs do dia sozinho: teleporta, aperta Z pra
+desafiar, luta, CONTINUAR e vai pro próximo até acabar. Funciona em qualquer
 monitor e NÃO usa o seu mouse (dá pra usar o PC enquanto roda).
 
 PRECISA
@@ -40,9 +40,7 @@ PAINEL
 ------
 - Velocidade: Normal, Rápida (padrão) ou Turbo. Se errar
   cliques, use uma mais lenta.
-- Ensinar: só se ele errar o clique no NPC. Vá num NPC com o
-  ícone azul, clique em Ensinar, depois no ícone e depois no NPC.
-- Limpar: esquece o ensinado e os NPCs pulados/fechados.
+- Limpar: esquece os NPCs pulados/fechados e zera o cronômetro.
 
 O QUE ELE RESOLVE SOZINHO
 -------------------------
@@ -58,7 +56,8 @@ PROBLEMAS
 - "Python não encontrado": reinstale marcando "Add to PATH".
 - Abriu deslogado / erro de login do Google: faça o login
   SEMPRE pelo 2-LOGIN.bat.
-- Clica no lugar errado: Limpar e Ensinar de novo.
+- Ele não desafia o NPC: veja se a tecla Z (interagir) funciona
+  no seu jogo quando você está na frente de um NPC.
 - Quer outro navegador (ex.: o jogo trava no Brave)? Rode o
   ESCOLHER-NAVEGADOR.bat e depois o 2-LOGIN.bat de novo.
 
