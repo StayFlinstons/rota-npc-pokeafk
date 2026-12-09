@@ -1,5 +1,5 @@
 /*
- * ROTA NPC · PokeAFK  (v2: desafia com a tecla Z)
+ * ROTA NPC · PokeAFK  (v2.1: NPCs + ginásios)
  *
  * Injetado pelo rota_npc.py (Playwright). Os cliques e teclas vão pelo próprio navegador
  * (eventos de verdade, sem usar o seu mouse).
@@ -40,9 +40,9 @@
 
   // velocidade: f = multiplicador das pausas, poll = de quanto em quanto tempo olha a tela (ms)
   const VELOCIDADES = {
-    normal: { nome: '🐢 Normal', f: 1, poll: 250 },
-    rapida: { nome: '🐇 Rápida', f: 0.5, poll: 150 },
-    turbo: { nome: '⚡ Turbo', f: 0.25, poll: 100 },
+    normal: { nome: 'Normal', f: 1, poll: 250 },
+    rapida: { nome: 'Rápida', f: 0.5, poll: 150 },
+    turbo: { nome: 'Turbo', f: 0.25, poll: 100 },
   };
 
   // salvos: velocidade e NPCs fechados; o resto sempre vem dos DEFAULTS
@@ -165,10 +165,12 @@
    * Clique e tecla REAIS: o rota_npc.py expõe window.__rotaClick / window.__rotaKey, que mandam o
    * evento pelo próprio navegador (o jogo ignora eventos simulados por script).
    */
+  let clicandoAgora = false; // true enquanto o MACRO clica (pra não confundir com o clique de quem ensina)
   async function clickAt(x, y) {
     host.style.pointerEvents = 'none';           // o painel não pode "roubar" o clique
+    clicandoAgora = true;
     try { await window.__rotaClick(Math.round(x), Math.round(y)); }
-    finally { host.style.pointerEvents = ''; }
+    finally { host.style.pointerEvents = ''; clicandoAgora = false; }
   }
   async function clicar(el) {
     const b = clicavel(el);
@@ -508,9 +510,342 @@
     return '?';
   }
 
+  /* ============================ GINÁSIOS ============================ */
+  // Cada ginásio por dentro é diferente e o líder não tem ícone azul. Então, na 1ª vez em cada
+  // ginásio, o macro grava os cliques da pessoa (porta, chão se precisar, líder) até abrir o desafio,
+  // em relação à tela do jogo. Como o "Ir" sempre deixa o personagem no mesmo lugar, nas próximas
+  // vezes os cliques caem nos mesmos pontos e o próprio jogo faz o caminho até o líder.
+  // Os caminhos valem pra todas as contas (arquivo ginasios-caminhos.json, via rota_npc.py).
+  const STORE_GIN = 'pokeafk_rota_ginasios_v1';
+  const gin = (() => {
+    const g = { fazerNpc: true, fazerGinasio: false, icone: null, pos: {} };
+    try { Object.assign(g, JSON.parse(localStorage.getItem(STORE_GIN) || '{}')); } catch {}
+    if (!g.pos || typeof g.pos !== 'object') g.pos = {};
+    return g;
+  })();
+  const saveGin = () => { try { localStorage.setItem(STORE_GIN, JSON.stringify(gin)); } catch {} };
+
+  // CAMINHOS COMPARTILHADOS ENTRE AS CONTAS: o rota_npc.py guarda num arquivo da pasta
+  // (ginasios-caminhos.json). Cada ginásio/ícone tem "quando" foi ensinado: vale o mais novo.
+  // Apagar = deixar {apagado:true, quando} (pra o apagado também passar pras outras contas).
+  const temArquivo = () => typeof window.__rotaGinLer === 'function' && typeof window.__rotaGinSalvar === 'function';
+  const maisNovo = (a, b) => (b && (!a || (b.quando || 0) > (a.quando || 0))) ? b : a;
+  async function lerCompartilhado() {
+    if (!temArquivo()) return false;
+    try {
+      const s = await window.__rotaGinLer();
+      if (!s) return false;
+      const d = JSON.parse(s);
+      let veio = 0;
+      for (const [k, v] of Object.entries(d.pos || {})) {
+        const novo = maisNovo(gin.pos[k], v);
+        if (novo !== gin.pos[k]) { gin.pos[k] = novo; if (novo.passos) veio++; }
+      }
+      const ic = maisNovo(gin.icone, d.icone);
+      if (ic !== gin.icone) gin.icone = ic;
+      saveGin();
+      if (veio) log(`📂 ${veio} caminho(s) de ginásio vindos das outras contas`);
+      return true;
+    } catch { return false; }
+  }
+  async function salvarCompartilhado() {
+    if (!temArquivo()) return;
+    await lerCompartilhado(); // junta antes, pra não apagar o que outra conta ensinou
+    try { await window.__rotaGinSalvar(JSON.stringify({ icone: gin.icone, pos: gin.pos }, null, 1)); } catch {}
+  }
+  // ao abrir o jogo: manda os caminhos desta conta pro arquivo (e pega os das outras)
+  setTimeout(() => { salvarCompartilhado(); }, 3000);
+  const ginTentativas = new Map(); // líder -> tentativas nesta rodada
+  const ginFim = new Map();        // líder -> como terminou nesta rodada
+  const ginStats = { vencidos: 0, derrotas: 0 };
+
+  const canvasJogo = () => document.querySelector('canvas');
+  const painelGinasio = () => porTexto(/^ESTOJO DE /).length > 0 || porTexto(/^\d ?\/ ?\d+ INSIGNIAS$/).length > 0;
+  const RE_STATUS = /^(REVANCHE|VENCIDO HOJE|DESAFIAR)( ?[›>»])?$/;
+  const RE_IR = /^IR( ?[›>»])?$/;
+
+  /** Cards dos líderes: { nome, status, ir, desafiar } na ordem da tela. */
+  function lerGinasios() {
+    const out = [];
+    for (const st of porTexto(RE_STATUS, { soNaTela: false })) {
+      let card = st;
+      // sobe até o card do líder: para antes de juntar outro líder (outro status ou outro "Nv.")
+      // — se só 1 líder tiver status (conta nova), sem isso subiria até a tela inteira
+      const conta = (el) => porTexto(RE_STATUS, { root: el, soNaTela: false }).length;
+      const nivs = (el) => (txt(el).match(/NV\. ?\d+/g) || []).length;
+      while (card.parentElement && card.parentElement !== document.body &&
+             nivs(card.parentElement) <= 1 && conta(card.parentElement) === 1) card = card.parentElement;
+      if (nivs(card) !== 1) continue; // não é um card de líder
+      // nome = 1ª linha com letra minúscula (os selos/tipos são em MAIÚSCULAS; ex.: "Brock", "Lt. Surge")
+      const linhas = (card.innerText || '').split('\n').map(s => s.trim()).filter(Boolean);
+      const nomeBonito = linhas.find(l => /[a-zà-ú]/.test(l) && !/^(ir|ás|as)\b/i.test(l) && !/nv\./i.test(l)) || '';
+      if (!nomeBonito) continue;
+      const status = txt(st).replace(/[ ›>»]+$/, '');
+      const ir = porTexto(RE_IR, { root: card, soNaTela: false })[0] || null;
+      out.push({ nome: norm(nomeBonito), nomeBonito, status, ir, desafiar: status === 'DESAFIAR' ? st : null, el: card });
+    }
+    return out;
+  }
+
+  /* ---- "ensinar": espera a pessoa clicar (o clique dela também vale no jogo) ---- */
+  let ensino = null; // { resolve, alvo: 'canvas' | 'dom' }
+  window.addEventListener('pointerdown', (e) => {
+    if (!ensino || clicandoAgora || !e.isTrusted) return;
+    if (e.composedPath().includes(host)) return; // clique no painel do macro não conta
+    if (ensino.alvo === 'canvas') {
+      // só cliques que caem NO JOGO (não na barra/janelas por cima dele)
+      const cv = canvasJogo(); if (!cv || e.target !== cv) return;
+      const r = cv.getBoundingClientRect();
+      ensino.resolve({ fx: (e.clientX - r.left) / r.width, fy: (e.clientY - r.top) / r.height, w: Math.round(r.width), h: Math.round(r.height), t: Date.now() });
+    } else if (e.target.tagName !== 'CANVAS') {
+      ensino.resolve({ el: e.target, x: e.clientX, y: e.clientY });
+    }
+  }, true);
+  /** Mostra o pedido no painel e espera o clique num botão da tela (até 3 min). null = pulou/acabou o tempo. */
+  async function ensinar(msg, alvo = 'dom') {
+    log('👆 ' + msg);
+    aviso(msg);
+    let res; // undefined = ainda esperando
+    ensino = { resolve: (v) => { if (res === undefined) res = v; }, alvo };
+    pularEnsino = () => { if (res === undefined) res = null; };
+    try {
+      const fim = Date.now() + 180000;
+      while (res === undefined && Date.now() < fim) await sleep(100);
+      return res || null;
+    } finally { ensino = null; pularEnsino = null; aviso(''); }
+  }
+  let pularEnsino = null;
+
+  /** Grava TODOS os cliques da pessoa no jogo até abrir a janela de desafio (porta, caminho, líder).
+   *  Devolve a lista de cliques ({fx,fy,w,h,dt}) ou null se pulou / acabou o tempo. */
+  async function ensinarCaminho(msg, terminou) {
+    log('👆 ' + msg);
+    aviso(msg);
+    const passos = [];
+    let pulou = false, ultimo = Date.now();
+    ensino = { alvo: 'canvas', resolve: (p) => { p.dt = passos.length ? p.t - passos[passos.length - 1].t : 0; passos.push(p); ultimo = Date.now(); } };
+    pularEnsino = () => { pulou = true; };
+    try {
+      // espera até abrir o desafio (ou 3 min sem nenhum clique)
+      while (!pulou && !terminou() && Date.now() - ultimo < 180000) await sleep(100);
+      if (pulou || !terminou() || !passos.length) return null;
+      return passos.map(({ fx, fy, w, h, dt }) => ({ fx, fy, w, h, dt }));
+    } finally { ensino = null; pularEnsino = null; aviso(''); }
+  }
+
+  /* ---- abrir o menu de ginásios (ícone da barra de cima) ---- */
+  function assinatura(el) {
+    const b = clicavel(el);
+    const img = el.tagName === 'IMG' ? el : b.querySelector('img');
+    return {
+      title: b.getAttribute('title') || '', aria: b.getAttribute('aria-label') || '',
+      img: img ? (img.getAttribute('src') || '').split('/').pop().split('?')[0] : '',
+      cls: String(b.className || '').slice(0, 80), tag: b.tagName,
+    };
+  }
+  function acharIconeGinasio() {
+    const s = gin.icone;
+    if (s) {
+      if (s.img) {
+        const img = [...document.querySelectorAll('img')].find(i => naTela(i) && (i.getAttribute('src') || '').split('?')[0].endsWith(s.img));
+        if (img) return clicavel(img);
+      }
+      if (s.title || s.aria) {
+        const e = [...document.querySelectorAll('[title],[aria-label]')].find(e => naTela(e) &&
+          (s.title && e.getAttribute('title') === s.title || s.aria && e.getAttribute('aria-label') === s.aria));
+        if (e) return e;
+      }
+      if (s.cls) {
+        const e = [...document.querySelectorAll(s.tag || '*')].find(e => naTela(e) && String(e.className || '').slice(0, 80) === s.cls);
+        if (e) return e;
+      }
+    }
+    // sem ensinar: o botão da barra tem o texto "GINÁSIOS" embaixo do ícone
+    const rotulo = porTexto(/^GINASIOS$/).find(e => e.getBoundingClientRect().top < innerHeight * 0.25);
+    if (rotulo) return clicavel(rotulo);
+    // ou pelo nome do botão / da imagem
+    const re = /gin[aá]sio|gym|ins[ií]gnia|badge|l[ií]der/i;
+    for (const e of document.querySelectorAll('[title],[aria-label],img')) {
+      if (e === host || !naTela(e)) continue;
+      const t = (e.getAttribute('title') || '') + ' ' + (e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('alt') || '') + ' ' + (e.getAttribute('src') || '');
+      if (re.test(t)) return clicavel(e);
+    }
+    return null;
+  }
+  async function abrirGinasios() {
+    if (painelGinasio()) return true;
+    for (let i = 0; i < 12; i++) {
+      checkRun();
+      await fecharPopups();
+      if (mapaAberto()) { await tecla('Escape'); await pausa(); }
+      const b = acharIconeGinasio();
+      if (b) {
+        await clicar(b);
+        if (await waitFor(painelGinasio, 2500)) return true;
+      } else if (!gin.icone || gin.icone.apagado) {
+        const r = await ensinar('Clique no ícone de GINÁSIOS na barra de cima (só desta vez)', 'dom');
+        if (!r) return false;
+        gin.icone = assinatura(r.el); gin.icone.x = r.x; gin.icone.y = r.y; gin.icone.vw = innerWidth; gin.icone.vh = innerHeight;
+        gin.icone.quando = Date.now(); saveGin(); salvarCompartilhado(); log('✔ ícone de ginásios guardado');
+        if (await waitFor(painelGinasio, 3000)) return true;
+        continue;
+      } else if (gin.icone.vw === innerWidth && gin.icone.vh === innerHeight) {
+        await clickAt(gin.icone.x, gin.icone.y); // último recurso: o mesmo ponto da tela
+        if (await waitFor(painelGinasio, 2500)) return true;
+      }
+      log('o menu de ginásios não abriu: apertando ESC pra fechar alguma janela');
+      await tecla('Escape');
+      await sleep(800);
+    }
+    return false;
+  }
+
+  // janelas "iguais" podem diferir alguns px (borda, barra de rolagem: ex. 2548x1208 e 2560x1216).
+  // Até 32 px o clique erra no máximo ~16 px (menos que meio quadradinho do mapa): usa o mesmo caminho.
+  const TOL_TAMANHO = 32;
+  const posValida = (p) => {
+    const cv = canvasJogo(); if (!p || !cv) return false;
+    const r = cv.getBoundingClientRect();
+    return Math.abs(p.w - r.width) <= TOL_TAMANHO && Math.abs(p.h - r.height) <= TOL_TAMANHO;
+  };
+  // o caminho vale pra um tamanho de janela: 'BROCK@1400x900'
+  const tamanhoAgora = () => { const r = canvasJogo().getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+  const tamanhosSalvos = (g) => Object.keys(gin.pos).filter(x => x.startsWith(g.nome + '@') && gin.pos[x].passos)
+    .map(x => x.split('@')[1]);
+  const chaveGin = (g) => {
+    const [w, h] = tamanhoAgora();
+    const dist = (t) => { const [a, b] = t.split('x').map(Number); return Math.max(Math.abs(a - w), Math.abs(b - h)); };
+    const perto = tamanhosSalvos(g).filter(t => dist(t) <= TOL_TAMANHO).sort((a, b) => dist(a) - dist(b))[0];
+    return g.nome + '@' + (perto || w + 'x' + h);
+  };
+  async function clicarPos(p) {
+    const r = canvasJogo().getBoundingClientRect();
+    await clickAt(r.left + p.fx * r.width, r.top + p.fy * r.height);
+  }
+  const ehLider = () => porTexto(/^LIDER$/).length > 0;
+
+  /** Do lado de fora (depois do "Ir"): entra e desafia o líder. 'ok' | 'pulado' | 'falhou' | 'ja-vencido' */
+  async function lutarNoGinasio(g) {
+    // O caminho = os cliques que a pessoa fez: porta, chão (se o líder estiver fora da tela ou
+    // coberto pela barra) e o líder. Repete com o mesmo intervalo que ela usou (1,5 s a 8 s).
+    const abriu = () => janelaDesafio() || emBatalha() || popupJaBatalhou();
+    const k = chaveGin(g);
+    const passos = (gin.pos[k] || {}).passos;
+    if (passos && passos.length && passos.every(posValida)) {
+      log(`entrando e indo até o líder ${g.nomeBonito} (${passos.length} clique${passos.length > 1 ? 's' : ''})`);
+      for (let i = 0; i < passos.length; i++) {
+        if (i && await waitFor(abriu, Math.min(8000, Math.max(1500, passos[i].dt || 0)))) break;
+        await clicarPos(passos[i]);
+      }
+    } else {
+      const outros = tamanhosSalvos(g);
+      if (outros.length) log(`⚠ o jogo desta janela está com ${tamanhoAgora().join('x')} e o caminho foi ensinado com ` +
+        `${outros.join(' / ')}. Deixe as janelas do mesmo tamanho (maximizadas no mesmo monitor) ou ensine pra esse tamanho também`);
+      const seq = await ensinarCaminho(`Clique na PORTA e depois no LÍDER ${g.nomeBonito}. Se ele estiver escondido, ` +
+        'clique no chão pra chegar perto e depois nele (só desta vez)', abriu);
+      if (!seq) return 'pulado';
+      gin.pos[k] = { passos: seq, quando: Date.now() }; saveGin(); salvarCompartilhado();
+      log(`✔ caminho do ginásio de ${g.nomeBonito} guardado (${seq.length} clique${seq.length > 1 ? 's' : ''})`);
+    }
+    if (!(await waitFor(abriu, 25000))) return 'falhou';
+    if (popupJaBatalhou()) { await fecharPopups(); return 'ja-vencido'; }
+    if (janelaDesafio()) {
+      if (!ehLider()) log('⚠ a janela de desafio não é do líder (treinador do ginásio?) — lutando mesmo assim');
+      log('janela de desafio → LUTAR');
+      if (!(await clicarLutar())) return 'falhou';
+    }
+    return 'ok';
+  }
+
+  /* ---- regiões (Kanto, Johto...): a pessoa escolhe no painel quais fazer ---- */
+  const REGIOES = ['Kanto', 'Johto', 'Hoenn', 'Sinnoh', 'Unova', 'Kalos', 'Alola', 'Galar', 'Paldea',
+    'Batalha da Fronteira', 'Outland', 'Orre'];
+  if (!Array.isArray(gin.regioes) || !gin.regioes.length) gin.regioes = ['KANTO'];
+  // região aberta no menu = "ESTOJO DE KANTO" -> "KANTO"
+  const regiaoAtual = () => { const e = porTexto(/^ESTOJO DE /)[0]; return e ? txt(e).replace(/^ESTOJO DE /, '') : ''; };
+  async function escolherRegiao(reg) {
+    if (regiaoAtual() === reg) return true;
+    const antes = regiaoAtual();
+    // o nome aparece na lista da esquerda e no título: a da lista é a mais à esquerda
+    const cands = porTexto(new RegExp('^' + reg + '$')).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+    if (!cands.length) return false;
+    await clicar(cands[0]);
+    return !!(await waitFor(() => regiaoAtual() === reg || (regiaoAtual() && regiaoAtual() !== antes), 3000));
+  }
+
+  async function loopGinasio() {
+    await lerCompartilhado();
+    log('🏟 Ginásios: começando (' + gin.regioes.map(r => r[0] + r.slice(1).toLowerCase()).join(', ') + ')');
+    for (const reg of REGIOES.map(norm).filter(r => gin.regioes.includes(r))) {
+      if (!running) break;
+      const r = await fazerRegiao(reg);
+      if (r === false) return false;
+    }
+    return true;
+  }
+
+  async function fazerRegiao(reg) {
+    const nomeReg = reg[0] + reg.slice(1).toLowerCase();
+    for (let volta = 0; volta < 40 && running; volta++) {
+      if (emBatalha()) { log('batalha em andamento, aguardando…'); await esperarFimBatalha(); await pausa(); }
+      await fecharPopups();
+      if (!(await abrirGinasios())) { log('não consegui abrir o menu de ginásios'); return false; }
+      if (!(await escolherRegiao(reg))) { log(`🗺 ${nomeReg}: não consegui abrir essa região no menu (bloqueada?) → pulando`); await tecla('Escape'); return true; }
+      if (!(await waitFor(() => lerGinasios().length > 0, 5000))) { log(`🗺 ${nomeReg}: nenhum líder disponível → pulando`); await tecla('Escape'); return true; }
+      await pausa(0.3);
+      if (porTexto(/NAO ACEITAM POKEMON DA MESMA ESPECIE/).length) {
+        log('⛔ Ginásios: o jogo não aceita Pokémon repetidos na equipe. Troque a equipe e aperte F8.');
+        await tecla('Escape');
+        return false;
+      }
+      const lista = lerGinasios();
+      // modo caminhos: passa também nos VENCIDO HOJE (o "Já batalhamos hoje" prova que o caminho chegou no líder)
+      const g = lista.find(x => (modoCaminhos || x.status !== 'VENCIDO HOJE') && !ginFim.has(x.nome) && (ginTentativas.get(x.nome) || 0) < 2);
+      if (!g) {
+        const vh = lista.filter(x => x.status === 'VENCIDO HOJE').length;
+        await tecla('Escape');
+        const daqui = new Set(lista.map(x => x.nome));
+        const outros = [...ginFim].filter(([n, m]) => m !== 'vitória' && daqui.has(n)).map(([n, m]) => `${n}: ${m}`);
+        log(`🏟 ${nomeReg} concluída: ${vh}/${lista.length} vencidos hoje` + (outros.length ? ' · ' + outros.join(', ') : ''));
+        return true;
+      }
+      ginTentativas.set(g.nome, (ginTentativas.get(g.nome) || 0) + 1);
+      log(`🏟 → ${g.nomeBonito} (${g.status.toLowerCase()})`);
+      const botao = g.ir || g.desafiar;
+      if (!botao) { ginFim.set(g.nome, 'sem botão Ir'); log(g.nomeBonito + ': não achei o botão "Ir"'); continue; }
+      if (!g.ir) log('sem botão "Ir": tentando pelo "Desafiar"');
+      await clicar(botao);
+      if (!(await waitFor(() => !painelGinasio(), 6000))) { await tecla('Escape'); await waitFor(() => !painelGinasio(), 2000); }
+      if (janelaDesafio() || emBatalha()) { // o botão já abriu a batalha direto
+        if (janelaDesafio()) await clicarLutar();
+      } else {
+        await pausa(2); await sleep(800); // teleporte
+        const res = await lutarNoGinasio(g);
+        if (res === 'pulado') { ginFim.set(g.nome, 'pulado'); log(g.nomeBonito + ': pulado (ninguém clicou)'); continue; }
+        if (res === 'ja-vencido') {
+          ginFim.set(g.nome, modoCaminhos ? 'caminho ok' : 'já vencido hoje');
+          if (modoCaminhos) log(`✔ ${g.nomeBonito}: caminho OK (chegou no líder; já batalhou hoje)`);
+          continue;
+        }
+        if (res === 'falhou') {
+          log(`${g.nomeBonito}: a batalha não abriu → vou pedir pra você mostrar a porta e o líder de novo`);
+          gin.pos[chaveGin(g)] = { apagado: true, quando: Date.now() }; saveGin(); salvarCompartilhado();
+          continue;
+        }
+      }
+      log('batalhando…');
+      const resultado = await esperarFimBatalha();
+      if (resultado === 'derrota') { ginStats.derrotas++; ginFim.set(g.nome, 'derrota'); log(g.nomeBonito + ': derrota → próximo'); }
+      else if (resultado === 'vitoria') { ginStats.vencidos++; ginFim.set(g.nome, 'vitória'); }
+      await pausa(1);
+    }
+    return true;
+  }
+
   /* ============================ LOOP ============================ */
   async function loop() {
     log('iniciado');
+    let concluiu = false;
     while (running) {
       // se iniciou no meio de uma batalha / resultado, termina ela primeiro
       if (emBatalha()) { log('batalha em andamento, aguardando…'); await esperarFimBatalha(); await pausa(); }
@@ -562,7 +897,7 @@
             (nFech ? ` · ${nFech} NPC(s) anotados como fechados (♻ Limpar esquece)` : '') +
             (locaisBloqueados.size ? ` · lugares pulados: ${[...locaisBloqueados].join(', ')}` : '') +
             '. Apertar F8 de novo tenta os pulados outra vez.');
-        relogio.concluida = true;
+        concluiu = true;
         break;
       }
 
@@ -636,91 +971,155 @@
       }
       await pausa(1);
     }
-    running = false;
-    render();
+    return concluiu;
   }
 
-  async function start() {
+  let modoCaminhos = false; // botão 🧭: só ginásios, inclusive os já vencidos hoje
+  async function start(caminhos = false) {
     if (running) return;
+    if (!caminhos && !gin.fazerNpc && !gin.fazerGinasio) { log('ligue NPCs e/ou Ginásios no painel'); return; }
+    modoCaminhos = caminhos;
+    if (caminhos) { ginTentativas.clear(); ginFim.clear(); log('🧭 Ensinar/testar caminhos: passando em todos os líderes das regiões marcadas'); }
     if (relogio.concluida) {
       // rota nova depois de uma concluída: cronômetro do zero e tenta de novo os que foram pulados
       zerarRelogio();
       puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); semIconePorLocal.clear();
       repescagemFeita = false; sondados.clear();
+      ginTentativas.clear(); ginFim.clear(); ginStats.vencidos = 0; ginStats.derrotas = 0;
     }
     running = true; ultimoNpc = null; relogio.desde = Date.now(); render();
-    try { await loop(); }
+    try {
+      let ok = true;
+      if (caminhos) { await loopGinasio(); ginTentativas.clear(); ginFim.clear(); }
+      else {
+        if (gin.fazerNpc) ok = await loop();
+        if (ok && running && gin.fazerGinasio) ok = await loopGinasio();
+        if (ok && running) relogio.concluida = true;
+      }
+    }
     catch (e) { if (!(e instanceof Parado)) { console.error('[RotaNPC]', e); log('erro: ' + e.message); } }
     finally {
       if (relogio.desde) { relogio.acumulado += Date.now() - relogio.desde; relogio.desde = null; }
-      running = false; render();
+      running = false; modoCaminhos = false; render();
     }
   }
   const stop = () => { running = false; log('parado'); render(); };
 
   /* ============================ PAINEL ============================ */
   const host = document.createElement('div');
-  host.style.cssText = 'position:fixed;z-index:2147483647;right:12px;bottom:12px;';
+  host.style.cssText = 'position:fixed;z-index:2147483647;right:14px;bottom:14px;';
   const shadow = host.attachShadow({ mode: 'open' });
   shadow.innerHTML = `
     <style>
-      .p{font:clamp(11px,0.75vw,13px)/1.35 system-ui,sans-serif;color:#e8eefc;background:#141c2ecc;
-         border:1px solid #3a5a9a;border-radius:10px;padding:8px;width:min(260px,80vw);backdrop-filter:blur(4px);
-         box-shadow:0 4px 18px #0008}
-      .h{display:flex;justify-content:space-between;align-items:center;font-weight:700;margin-bottom:6px;cursor:move;user-select:none}
-      .row{display:flex;gap:4px;flex-wrap:wrap}
-      button{flex:1;font:inherit;color:#fff;background:#2d5bd6;border:0;border-radius:6px;padding:5px 6px;cursor:pointer}
-      button.s{background:#c2364a} button.g{background:#334}
-      .tm{margin-top:6px;font-weight:700;font-size:1.15em;font-variant-numeric:tabular-nums}
-      .st{margin-top:4px;opacity:.85}
-      .log{margin-top:6px;max-height:110px;overflow:auto;font-size:.9em;opacity:.8;white-space:pre-wrap}
+      :host{all:initial}
+      .p{--bg:#0f1420eb;--ln:#ffffff14;--tx:#e9eef8;--mu:#8b95a7;--ac:#4f7cff;--ok:#22c55e;--no:#ef4444;
+         font:12px/1.4 system-ui,'Segoe UI',sans-serif;color:var(--tx);background:var(--bg);
+         border:1px solid var(--ln);border-radius:14px;padding:10px;width:min(250px,80vw);
+         backdrop-filter:blur(8px);box-shadow:0 10px 30px #0009}
+      .h{display:flex;align-items:center;gap:6px;cursor:move;user-select:none}
+      .h b{flex:1;font-size:12px;letter-spacing:.2px} .h b small{color:var(--mu);font-weight:500}
+      .dot{width:7px;height:7px;border-radius:50%;background:var(--mu)} .dot.on{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+      button{font:inherit;color:var(--tx);background:#ffffff0d;border:1px solid var(--ln);border-radius:8px;
+             padding:5px 8px;cursor:pointer;transition:background .15s}
+      button:hover{background:#ffffff1f}
+      .ic{padding:2px 7px;border:0;background:transparent;color:var(--mu)} .ic:hover{color:var(--tx)}
+      .go{width:100%;margin-top:8px;padding:8px;border:0;border-radius:10px;background:var(--ac);font-weight:600;
+          display:flex;justify-content:space-between;align-items:center}
+      .go:hover{background:#6b90ff} .go.s{background:var(--no)} .go kbd{font:inherit;opacity:.7;font-size:11px}
+      .tm{display:flex;align-items:baseline;gap:8px;margin-top:8px}
+      .tm b{font-size:20px;font-variant-numeric:tabular-nums;font-weight:650} .tm span{color:var(--mu)}
+      .chips{display:flex;gap:6px;margin-top:8px}
+      .chip{flex:1;border-radius:999px;color:var(--mu)} .chip.on{color:#fff;background:#22c55e26;border-color:#22c55e80}
+      .st{margin-top:6px;color:var(--mu);font-size:11px}
+      .av{display:none;margin-top:8px;padding:8px;border-radius:10px;background:#f5c542;color:#1a1a1a;font-weight:600;gap:6px;align-items:center}
+      .av.vis{display:flex} .av span{flex:1} .av button{color:#1a1a1a;background:#0000001a;border:0}
+      .lg{margin-top:8px;border-top:1px solid var(--ln);padding-top:6px}
+      .log{max-height:16px;overflow:hidden;font-size:11px;color:var(--mu);white-space:pre-wrap;cursor:pointer}
+      .log.ab{max-height:140px;overflow:auto}
+      .cfg{display:none;margin-top:8px;padding-top:8px;border-top:1px solid var(--ln)} .cfg.vis{display:block}
+      .lb{color:var(--mu);font-size:10px;text-transform:uppercase;letter-spacing:.6px;margin:6px 0 4px}
+      .seg{display:flex;gap:4px} .seg button{flex:1;padding:4px} .seg button.on{background:var(--ac);border-color:var(--ac)}
+      .regs{display:flex;flex-wrap:wrap;gap:4px} .regs button{padding:3px 7px;border-radius:999px;font-size:11px;color:var(--mu)}
+      .regs button.on{color:#fff;background:#4f7cff33;border-color:#4f7cff99}
+      .acts{display:flex;flex-direction:column;gap:4px;margin-top:8px} .acts button{text-align:left}
       .min .body{display:none}
     </style>
     <div class="p">
-      <div class="h"><span>⚔ Rota NPC${window.__rotaConta ? ' · Conta ' + window.__rotaConta : ''}</span><button class="g" id="min" style="flex:0">–</button></div>
+      <div class="h"><span class="dot" id="dot"></span><b>Rota NPC${window.__rotaConta ? ' <small>· Conta ' + window.__rotaConta + '</small>' : ''}</b>
+        <button class="ic" id="eng" title="Configurações">⚙</button><button class="ic" id="min" title="Minimizar">–</button></div>
       <div class="body">
-        <div class="row"><button id="go">▶ Iniciar (F8)</button></div>
-        <div class="row" style="margin-top:4px">
-          <button class="g" id="vel" title="Clique para trocar a velocidade"></button>
-          <button class="g" id="reset" title="Esquece os NPCs pulados/fechados e zera o cronômetro">♻ Limpar</button>
+        <button class="go" id="go"></button>
+        <div class="tm"><b id="tm"></b><span id="est"></span></div>
+        <div class="chips">
+          <button class="chip" id="tNpc" title="Fazer a rota de NPCs"></button>
+          <button class="chip" id="tGin" title="Fazer os ginásios (depois dos NPCs)"></button>
         </div>
-        <div class="tm" id="tm"></div>
         <div class="st" id="st"></div>
-        <div class="log" id="log"></div>
+        <div class="av" id="av"><span id="avt"></span><button id="pular">Pular</button></div>
+        <div class="cfg" id="cfg">
+          <div class="lb">Velocidade</div><div class="seg" id="vel"></div>
+          <div class="lb">Regiões dos ginásios</div><div class="regs" id="regs"></div>
+          <div class="acts">
+            <button id="cam" title="Passa em TODOS os líderes, até os já vencidos hoje (o 'Já batalhamos hoje' mostra que o caminho chegou)">🧭 Ensinar / testar caminhos</button>
+            <button id="esq" title="Apaga os caminhos ensinados (em todas as contas)">📍 Esquecer caminhos</button>
+            <button id="reset" title="Esquece os NPCs pulados/fechados e zera o cronômetro">♻ Limpar pulados e cronômetro</button>
+          </div>
+        </div>
+        <div class="lg"><div class="log" id="log" title="Clique pra ver o registro"></div></div>
       </div>
     </div>`;
   const $ = (id) => shadow.getElementById(id);
   const logs = [];
   function log(m) {
     const t = new Date().toLocaleTimeString().slice(0, 8);
-    logs.unshift(t + ' ' + m); logs.length = Math.min(logs.length, 40);
+    logs.unshift(t + ' ' + m); logs.length = Math.min(logs.length, 60);
     console.log('[RotaNPC]', m);
     render();
   }
+  const nomeRegiao = (r) => r.split(' ').map(w => w.length > 2 ? w[0] + w.slice(1).toLowerCase() : w.toLowerCase()).join(' ');
   function render() {
     if (!$('go')) return;
-    $('go').textContent = running ? '■ Parar (F8)' : '▶ Iniciar (F8)';
-    $('go').className = running ? 's' : '';
-    $('vel').textContent = vel().nome;
-    const c = ultimoContador ? ` · ${ultimoContador.feitos}/${ultimoContador.total}` : '';
+    $('go').innerHTML = (running ? (modoCaminhos ? '■ Parar caminhos' : '■ Parar') : '▶ Iniciar') + ' <kbd>F8</kbd>';
+    $('go').className = 'go' + (running ? ' s' : '');
+    $('dot').className = 'dot' + (running ? ' on' : '');
+    const c = ultimoContador ? ` ${ultimoContador.feitos}/${ultimoContador.total}` : '';
     const f = (cfg.fechados || []).length;
-    $('st').textContent = `Vencidos: ${stats.vencidos}${c} · derrotas: ${stats.derrotas} · pulados: ${puladas.size}` +
-      (f ? ` · fechados: ${f}` : '');
+    const partes = [];
+    if (gin.fazerNpc || stats.vencidos) partes.push(`NPCs ${stats.vencidos} vencidos${c ? ' ·' + c : ''}`);
+    if (stats.derrotas) partes.push(`${stats.derrotas} derrota(s)`);
+    if (puladas.size) partes.push(`${puladas.size} pulado(s)`);
+    if (f) partes.push(`${f} fechado(s)`);
+    if (ginStats.vencidos || ginStats.derrotas) partes.push(`ginásios ${ginStats.vencidos}✓ ${ginStats.derrotas}✗`);
+    $('st').textContent = partes.join(' · ');
+    $('tNpc').textContent = 'NPCs'; $('tNpc').className = 'chip' + (gin.fazerNpc ? ' on' : '');
+    $('tGin').textContent = 'Ginásios'; $('tGin').className = 'chip' + (gin.fazerGinasio ? ' on' : '');
+    for (const b of $('vel').children) b.className = b.dataset.v === cfg.velocidade ? 'on' : '';
+    for (const b of $('regs').children) b.className = gin.regioes.includes(b.dataset.reg) ? 'on' : '';
     $('log').textContent = logs.join('\n');
     renderRelogio();
   }
   function renderRelogio() {
     const el = $('tm'); if (!el) return;
-    const estado = running ? '' : relogio.concluida ? ' ✅ concluída' : tempoMs() ? ' ⏸ pausado' : '';
-    el.textContent = '⏱ ' + fmtTempo(tempoMs()) + estado;
+    el.textContent = fmtTempo(tempoMs());
+    $('est').textContent = running ? (modoCaminhos ? 'testando caminhos' : 'rodando') :
+      relogio.concluida ? '✅ concluída' : tempoMs() ? 'pausado' : 'pronto';
   }
   setInterval(() => { if (running) renderRelogio(); }, 1000);
   $('go').onclick = () => (running ? stop() : start());
-  $('vel').onclick = () => {
-    const ordem = Object.keys(VELOCIDADES);
-    cfg.velocidade = ordem[(ordem.indexOf(cfg.velocidade) + 1) % ordem.length];
-    saveCfg(); log('velocidade: ' + vel().nome);
-  };
+  for (const [k, v] of Object.entries(VELOCIDADES)) {
+    const b = document.createElement('button'); b.dataset.v = k; b.textContent = v.nome; b.title = 'Velocidade ' + v.nome;
+    b.onclick = () => { cfg.velocidade = k; saveCfg(); log('velocidade: ' + vel().nome); };
+    $('vel').appendChild(b);
+  }
+  for (const r of REGIOES) {
+    const b = document.createElement('button'); b.dataset.reg = norm(r); b.textContent = r;
+    b.onclick = () => {
+      const s = new Set(gin.regioes);
+      s.has(b.dataset.reg) ? s.delete(b.dataset.reg) : s.add(b.dataset.reg);
+      gin.regioes = [...s]; saveGin(); render();
+    };
+    $('regs').appendChild(b);
+  }
   $('reset').onclick = () => {
     puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); semIconePorLocal.clear(); locaisComSucesso.clear();
     repescagemFeita = false; sondados.clear(); cfg.fechados = []; saveCfg();
@@ -728,12 +1127,31 @@
     log('pulados, fechados e cronômetro limpos');
   };
   $('min').onclick = () => shadow.querySelector('.p').classList.toggle('min');
+  $('eng').onclick = () => $('cfg').classList.toggle('vis');
+  $('log').onclick = () => $('log').classList.toggle('ab');
+  $('tNpc').onclick = () => { gin.fazerNpc = !gin.fazerNpc; saveGin(); render(); };
+  $('tGin').onclick = () => { gin.fazerGinasio = !gin.fazerGinasio; saveGin(); render(); };
+  $('cam').onclick = () => { if (!running) start(true); };
+  $('esq').onclick = () => {
+    if (!confirm('Esquecer os caminhos dos ginásios em TODAS as contas? Ele vai pedir pra ensinar de novo.')) return;
+    const agora = Date.now();
+    for (const k of Object.keys(gin.pos)) gin.pos[k] = { apagado: true, quando: agora };
+    gin.icone = { apagado: true, quando: agora }; saveGin(); salvarCompartilhado();
+    log('caminhos dos ginásios esquecidos em todas as contas (vai pedir de novo)');
+  };
+  $('pular').onclick = () => { if (pularEnsino) pularEnsino(); };
+  function aviso(msg) {
+    if (!$('av')) return;
+    $('avt').textContent = msg ? '👆 ' + msg : '';
+    $('av').classList.toggle('vis', !!msg);
+    if (msg) shadow.querySelector('.p').classList.remove('min');
+  }
 
   // arrastar o painel
   (() => {
     let dx, dy, drag = false;
     shadow.querySelector('.h').addEventListener('pointerdown', (e) => {
-      if (e.target.id === 'min') return;
+      if (e.target.closest('button')) return;
       drag = true; const r = host.getBoundingClientRect(); dx = e.clientX - r.left; dy = e.clientY - r.top;
     });
     window.addEventListener('pointermove', (e) => {
@@ -752,5 +1170,5 @@
   document.body.appendChild(host);
   render();
   if (typeof window.__rotaClick !== 'function') log('⚠ Abra pelo 3-INICIAR.bat: sem ele os cliques não funcionam.');
-  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado, localizarIcone };
+  window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado, localizarIcone, gin, lerGinasios };
 })();

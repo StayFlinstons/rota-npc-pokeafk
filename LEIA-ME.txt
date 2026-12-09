@@ -38,9 +38,28 @@ VÁRIAS CONTAS (até 5)
 
 PAINEL
 ------
-- Velocidade: Normal, Rápida (padrão) ou Turbo. Se errar
-  cliques, use uma mais lenta.
+- NPCs / Ginásios: liga o que fazer (os dois = NPCs e depois
+  os ginásios). Ginásios vem desligado.
+- ⚙ (engrenagem): velocidade (se errar cliques, use uma mais
+  lenta), regiões dos ginásios (padrão: Kanto) e os botões
+  abaixo.
 - Limpar: esquece os NPCs pulados/fechados e zera o cronômetro.
+
+GINÁSIOS
+--------
+- Ele abre o menu de ginásios, clica em "Ir" em cada líder
+  que não está VENCIDO HOJE, entra e luta. Perdeu: vai pro
+  próximo.
+- 1ª vez em cada ginásio aparece uma faixa amarela: clique na
+  PORTA e depois no LÍDER (se ele estiver escondido, clique no
+  chão pra chegar perto e depois nele). Ele grava e nas
+  próximas vezes faz sozinho.
+- O caminho vale pra TODAS as contas, se as janelas tiverem o
+  mesmo tamanho (deixe maximizadas e com zoom normal: Ctrl+0).
+- 🧭 Ensinar/testar caminhos: passa até nos já vencidos hoje
+  (dá pra ensinar numa conta que já fez os ginásios).
+- 📍 Esquecer caminhos: apaga tudo e ele pede de novo.
+- Pokémon repetido na equipe: o jogo não deixa; ele para e avisa.
 
 O QUE ELE RESOLVE SOZINHO
 -------------------------

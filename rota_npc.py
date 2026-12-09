@@ -237,6 +237,25 @@ def pasta_perfil(nome, conta=1):
     return p
 
 
+GIN_ARQ = PASTA / "ginasios-caminhos.json"
+
+
+async def gin_ler():
+    try:
+        return GIN_ARQ.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+async def gin_salvar(texto):
+    try:
+        tmp = GIN_ARQ.with_name(GIN_ARQ.name + ".tmp")
+        tmp.write_text(str(texto), encoding="utf-8")
+        os.replace(tmp, GIN_ARQ)
+    except OSError:
+        pass
+
+
 async def main(forcado=None, conta=1):
     if not SCRIPT_JS.exists():
         sys.exit(f"Não achei {SCRIPT_JS.name} na mesma pasta deste arquivo.")
@@ -271,6 +290,9 @@ async def main(forcado=None, conta=1):
 
             await page.expose_function("__rotaClick", clicar)
             await page.expose_function("__rotaKey", tecla)
+            # caminhos dos ginásios ficam num arquivo da pasta: todas as contas usam os mesmos
+            await page.expose_function("__rotaGinLer", gin_ler)
+            await page.expose_function("__rotaGinSalvar", gin_salvar)
 
         await ctx.add_init_script(injetar)
         ctx.on("page", lambda pg: asyncio.ensure_future(preparar(pg)))

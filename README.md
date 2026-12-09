@@ -3,6 +3,7 @@
 Macro que faz a rota diária de NPCs do PokeAFK sozinho: abre o mapa, escolhe um NPC
 disponível, teleporta, clica em **Lutar**, espera a batalha, clica em **Continuar** e
 passa para o próximo. Desafia o NPC com a tecla **Z** (interagir), sem precisar clicar no boneco.
+Também faz os **ginásios** (você ensina o caminho até o líder uma vez e vale pra todas as contas).
 
 - Funciona em qualquer resolução/monitor.
 - Não usa o seu mouse (os cliques vão direto para a janela do jogo).
