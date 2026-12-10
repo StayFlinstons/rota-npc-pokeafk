@@ -1,5 +1,5 @@
 /*
- * ROTA NPC · PokeAFK  (v2.3: NPCs + ginásios + Liga · avisos do Windows · painel novo)
+ * ROTA NPC · PokeAFK  (v2.3.1: NPCs + ginásios + Liga · avisos do Windows · roda minimizado)
  *
  * Injetado pelo rota_npc.py (Playwright). Os cliques e teclas vão pelo próprio navegador
  * (eventos de verdade, sem usar o seu mouse).
@@ -152,15 +152,16 @@
   }
 
   /** Elementos "mais profundos" cujo texto bate com a regex. */
-  function porTexto(re, { root = document.body, soNaTela = true } = {}) {
+  function porTexto(re, { root = document.body, soNaTela = true, fresco = false } = {}) {
     invalidar(observador.takeRecords()); // mudanças que ainda não foram avisadas
+    const tx = fresco ? (e) => norm(e.textContent) : txt; // fresco = sem o texto guardado
     const out = [];
     for (const el of root.querySelectorAll('*')) {
       if (el === host || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
-      const t = txt(el);
+      const t = tx(el);
       if (!t || !re.test(t)) continue;
       let filhoBate = false;
-      for (const c of el.children) { if (re.test(txt(c))) { filhoBate = true; break; } }
+      for (const c of el.children) { if (re.test(tx(c))) { filhoBate = true; break; } }
       if (filhoBate) continue;
       if (soNaTela ? naTela(el) : temTamanho(el)) out.push(el);
     }
@@ -205,6 +206,12 @@
     porTexto(/^FALTAM ?\d+/).length > 0 || porTexto(/VENCIDOS HOJE/).length > 0 ||
     (porTexto(/^NPCS?$/).length > 0 && porTexto(/^DESAFIAR$/).length > 0);
 
+  // "Faltam 249": quantos NPCs ainda não foram vencidos hoje (inclui os que pedem insígnia)
+  function lerFaltam() {
+    const el = porTexto(/^FALTAM ?\d+/)[0];
+    const m = el && txt(el).match(/^FALTAM ?(\d+)/);
+    return m ? +m[1] : null;
+  }
   function lerContador() {
     const el = porTexto(/\d+ ?DE ?\d+ ?VENCIDOS/)[0];
     const m = el && txt(el).match(/(\d+) ?DE ?(\d+) ?VENCIDOS/);
@@ -273,25 +280,60 @@
     return 'cliquei em NPCs mas a lista não foi reconhecida';
   }
 
-  /** Lê os cards da lista (cada card tem um "Nv. XX"). */
+  /** Lê os cards da lista. Cada card tem um "Nv. XX" e um status (Desafiar / Vencido / Bloqueado).
+   *  Lê SEMPRE o texto atual da página (o jogo move os cards de lugar quando um NPC é vencido). */
   function lerCards() {
-    const cards = [];
-    for (const nv of porTexto(/^NV\. ?\d+$/, { soNaTela: false })) {
-      let card = nv;
-      while (card.parentElement && (txt(card.parentElement).match(/NV\. ?\d+/g) || []).length === 1) {
-        card = card.parentElement;
-      }
-      const linhas = (card.innerText || '').split('\n').map(s => s.trim()).filter(Boolean)
+    const cards = [], els = [];
+    const subir = (ini, re) => { // sobe até o maior bloco que ainda tem só UM desse texto
+      let card = ini;
+      while (card.parentElement && card.parentElement !== document.body &&
+        (norm(card.parentElement.textContent).match(re) || []).length === 1) card = card.parentElement;
+      return card;
+    };
+    const add = (card) => {
+      if (els.some(e => e === card || e.contains(card) || card.contains(e))) return;
+      const linhas = (card.innerText || card.textContent || '').split('\n').map(s => s.trim()).filter(Boolean)
         .filter(l => !/^(nv\.?\s*\d+|desafiar|bloqueado|vencido|dispon[ií]vel)/i.test(l));
       const nome = norm(linhas[0] || '');
-      if (!nome) continue;
-      const t = txt(card);
+      if (!nome) return;
+      const t = norm(card.textContent);
       const local = norm(linhas[1] || '');
+      els.push(card);
       cards.push({ el: card, nome, local, chave: nome + '|' + local, disponivel: /DESAFIAR/.test(t) && !/BLOQUEADO/.test(t) });
-    }
+    };
+    for (const nv of porTexto(/^NV\. ?\d+$/, { soNaTela: false, fresco: true })) add(subir(nv, /NV\. ?\d+/g));
+    // 2º jeito: pelo "Desafiar" (se o jogo mudar o jeito de mostrar o nível, os disponíveis ainda aparecem)
+    for (const st of porTexto(/^DESAFIAR$/, { soNaTela: false, fresco: true })) add(subir(st, /DESAFIAR/g));
     return cards;
   }
 
+  // o que o macro está vendo na lista (vai pro registro quando ele enxerga NPCs de menos)
+  function diagnosticoLista() {
+    const nvs = porTexto(/^NV\. ?\d+$/, { soNaTela: false });
+    const cards = lerCards();
+    const nomes = [...new Set(cards.map(c => c.nome))];
+    const conta = new Map();
+    for (const c of cards) { const p = scrollPai(c.el); if (p) conta.set(p, (conta.get(p) || 0) + 1); }
+    const sc = [...conta.keys()][0];
+    return `${nvs.length} "Nv." na página · ${cards.length} cards · ${nomes.length} nomes (${nomes.slice(0, 3).join(' / ').slice(0, 90)})` +
+      ` · rolagem: ${sc ? Math.round(sc.scrollTop) + '/' + sc.scrollHeight + ' (vê ' + sc.clientHeight + ')' : 'não achei'}` +
+      ` · página ${document.visibilityState}`;
+  }
+  // salva o painel da lista (HTML) num arquivo da pasta do macro (diagnostico-lista.html), pra
+  // dar pra ver exatamente o que o jogo mostrou quando o macro enxergou NPCs de menos
+  let diagSalvo = 0;
+  function salvarDiagnostico() {
+    if (typeof window.__rotaDiag !== 'function' || Date.now() - diagSalvo < 600000) return;
+    diagSalvo = Date.now();
+    try {
+      const f = porTexto(/^FALTAM ?\d+/, { soNaTela: false, fresco: true })[0];
+      let painel = f;
+      while (painel && painel.parentElement && !/HUNTS/.test(norm(painel.textContent))) painel = painel.parentElement;
+      const html = '<!-- Rota NPC ' + new Date().toISOString() + ' · ' + innerWidth + 'x' + innerHeight + ' · ' +
+        diagnosticoLista().replace(/--/g, '-') + ' -->\n' + ((painel || document.body).outerHTML || '');
+      window.__rotaDiag(html).then(ok => { if (ok) log('🔎 salvei diagnostico-lista.html na pasta do macro (mande pro suporte)'); }, () => {});
+    } catch (e) { console.error('[RotaNPC] diagnóstico', e); }
+  }
   function scrollPai(el) {
     for (let p = el.parentElement; p; p = p.parentElement) {
       const oy = getComputedStyle(p).overflowY;
@@ -304,6 +346,21 @@
   // (os de cima já foram feitos/pulados), em vez de descer a lista inteira de novo
   let ultimoScroll = 0;
   let ultimoVistos = 0; // quantos NPCs a última varredura completa enxergou na lista
+  // por que cada NPC NÃO vencido ainda está lá (pra mensagem final explicar o "Faltam")
+  function motivoFalta(c) {
+    if (/BLOQUEADO/.test(txt(c.el))) return 'bloqueados (pedem insígnia)';
+    const m = puladas.get(c.chave);
+    if (m === 'precisa de insígnia') return 'pedem insígnia';
+    if (m === 'fechado' || m === 'sem ícone azul' || (!m && ehFechado(c))) return 'sem ícone azul (insígnia/Surf?)';
+    if (m === 'derrota') return 'derrota(s)';
+    if (m) return 'falharam (F8 tenta de novo)';
+    if (c.local && locaisBloqueados.has(c.local)) return 'lugar pulado';
+    return 'outros';
+  }
+  let ultimoDetalhe = new Map(); // motivo -> quantos (última olhada completa)
+  let resumoFaltam = '';         // vai pro aviso do Windows
+  let ultimosPendentes = 0; // quantos NÃO vencidos a última varredura viu (disponíveis, pulados, fechados, bloqueados)
+  let varredurasCurtas = 0; // quantas vezes seguidas a varredura viu bem menos NPCs que o total do jogo
   // NPCs FECHADOS (lembrados entre rotas): NPC que dá pra teleportar mas não dá pra desafiar
   // (sem ícone azul / pede insígnia) nas duas passadas. Nas próximas rotas ele nem tenta esses;
   // só testa 1 por lugar ("sondagem") pra perceber quando a pessoa ganhar a insígnia.
@@ -324,22 +381,27 @@
   }
 
   async function proximoNpc() {
+    const retomar = ultimoScroll;
     const cards = lerCards();
     if (!cards.length) return null;
     // algum NPC disponível já carregado na lista? pega direto, sem rolar nada
     const direto = cards.find(serve);
     if (direto) return direto;
-    const sc = scrollPai(cards[0].el);
+    // a barra de rolagem da lista: o card de detalhe (embaixo) também tem "Nv." e não fica dentro dela
+    const conta = new Map();
+    for (const c of cards) { const p = scrollPai(c.el); if (p) conta.set(p, (conta.get(p) || 0) + 1); }
+    const sc = [...conta].sort((a, b) => b[1] - a[1]).map(([p]) => p)[0] || null;
 
     // última passada (lenta = true) desce a lista inteira devagar, pra não "acabar" antes da hora
     const partidas = sc && ultimoScroll > 0 ? [[ultimoScroll, false], [0, false], [0, true]] : [[0, false], [0, true]];
     for (const [inicio, lenta] of partidas) {
-      if (sc) { sc.scrollTop = inicio; await (lenta ? sleep(800) : pausa(0.6)); }
-      const vistos = new Set();
+      if (sc) { sc.scrollTop = inicio; sc.dispatchEvent(new Event('scroll')); await (lenta ? sleep(800) : pausa(0.6)); }
+      const vistos = new Set(); let pendentes = 0; const detalhe = new Map();
       for (let i = 0; i < 600; i++) {
         for (const c of lerCards()) {
           if (vistos.has(c.chave)) continue;
           vistos.add(c.chave);
+          if (!/VENCIDO/.test(txt(c.el))) { pendentes++; const mf = motivoFalta(c); detalhe.set(mf, (detalhe.get(mf) || 0) + 1); }
           if (serve(c)) {
             if (sc) ultimoScroll = Math.max(0, sc.scrollTop - sc.clientHeight / 2);
             return c;
@@ -348,6 +410,7 @@
         if (!sc) break;
         const antes = sc.scrollTop;
         sc.scrollTop += Math.max(60, sc.clientHeight * (lenta ? 0.5 : 0.8));
+        sc.dispatchEvent(new Event('scroll')); // minimizado o navegador não avisa a lista que ela rolou
         await (lenta ? sleep(350) : pausa(0.5));
         if (Math.abs(sc.scrollTop - antes) < 2) {
           // parece o fim: a lista pode estar carregando mais NPCs. Espera um pouco antes de desistir.
@@ -360,9 +423,9 @@
           if (!cresceu) break; // agora sim: fim da lista
         }
       }
-      ultimoVistos = vistos.size;
+      ultimoVistos = vistos.size; ultimosPendentes = pendentes; ultimoDetalhe = detalhe;
     }
-    ultimoScroll = 0;
+    ultimoScroll = retomar; // se a lista estava incompleta, a próxima olhada recomeça perto do último NPC
     return null;
   }
 
@@ -1093,6 +1156,27 @@
       }
 
       const npc = await proximoNpc();
+      if (npc) varredurasCurtas = 0;
+      // "acabou" mas enxergou bem menos NPCs do que o jogo diz que existem (ex.: 2 de 361)?
+      // A lista não tinha carregado direito: fecha o mapa, abre de novo e confere (até 3 vezes).
+      // Confere com o jogo: total ("361 NPCs" / "x de 361") e "Faltam N" (os não vencidos).
+      const total = (lerContador() || ultimoContador || {}).total || 0;
+      const faltam = lerFaltam();
+      const poucosVistos = total && ultimoVistos < total * 0.9;
+      const poucosPendentes = faltam !== null && ultimosPendentes < faltam - Math.max(2, faltam * 0.05);
+      if (!npc && (poucosVistos || poucosPendentes) && varredurasCurtas < 3) {
+        varredurasCurtas++;
+        txtCache = new WeakMap(); // texto guardado pode estar velho: lê tudo de novo
+        log('🔎 diagnóstico: ' + diagnosticoLista());
+        if (varredurasCurtas === 1) salvarDiagnostico();
+        log(poucosPendentes
+          ? `⚠ o jogo diz que faltam ${faltam}, mas só enxerguei ${ultimosPendentes} na lista → abrindo o mapa de novo e continuando de onde parei (${varredurasCurtas}/3)`
+          : `⚠ só enxerguei ${ultimoVistos} de ${total} NPCs na lista → abrindo o mapa de novo e continuando de onde parei (${varredurasCurtas}/3)`);
+        await tecla('Escape');
+        if (!(await waitFor(() => !mapaAberto(), 2000))) { const x = botaoFechar(); if (x) { await clicar(x); await waitFor(() => !mapaAberto(), 2000); } }
+        await sleep(1200);
+        continue;
+      }
       if (!npc) {
         const t = tempoMs();
         const tb = stats.tempoBatalha || 0;
@@ -1113,6 +1197,16 @@
           continue;
         }
         log(`✅ Rota concluída em ${fmtTempo(t)} · ${stats.vencidos} vencidos${derr}${media}`);
+        // explica o "Faltam N" do jogo: por que cada um que sobrou não foi feito
+        const faltamAgora = lerFaltam();
+        resumoFaltam = '';
+        if (faltamAgora) {
+          const partes = [...ultimoDetalhe].sort((a, b) => b[1] - a[1]).map(([m, n]) => `${n} ${m}`);
+          const somados = [...ultimoDetalhe.values()].reduce((a, b) => a + b, 0);
+          if (faltamAgora > somados) partes.push(`${faltamAgora - somados} que não apareceram na lista`);
+          resumoFaltam = `faltam ${faltamAgora} no jogo: ${partes.join(', ')}`;
+          log('📋 ' + resumoFaltam);
+        } else if (faltamAgora === 0) log('📋 todos os NPCs do dia vencidos! 🎉');
         const motivos = {};
         for (const m of puladas.values()) motivos[m] = (motivos[m] || 0) + 1;
         const resumo = Object.entries(motivos).map(([m, n]) => `${n} ${m}`).join(', ');
@@ -1208,8 +1302,8 @@
       // rota nova depois de uma concluída: cronômetro do zero e tenta de novo os que foram pulados
       zerarRelogio();
       puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); semIconePorLocal.clear();
-      repescagemFeita = false; sondados.clear();
-      ginTentativas.clear(); ginFim.clear(); ligaFeita.clear(); ligaRepetida.clear(); ginStats.vencidos = 0; ginStats.derrotas = 0; painelGin.clear(); painelLiga.clear();
+      repescagemFeita = false; sondados.clear(); varredurasCurtas = 0;
+      resumoFaltam = ''; ginTentativas.clear(); ginFim.clear(); ligaFeita.clear(); ligaRepetida.clear(); ginStats.vencidos = 0; ginStats.derrotas = 0; painelGin.clear(); painelLiga.clear();
     }
     if ($('bv') && $('bv').classList.contains('vis')) $('bvOk').onclick();
     running = true; ultimoNpc = null; relogio.desde = Date.now(); paradoPeloUsuario = false; ligaRes.clear(); render();
@@ -1241,7 +1335,7 @@
     if (caminhos) texto = '🧭 Terminei de testar os caminhos';
     else if (terminou) {
       const p = [`✅ Terminou em ${fmtTempo(tempoMs())}`];
-      if (gin.fazerNpc) p.push(`${stats.vencidos} NPCs`);
+      if (gin.fazerNpc) p.push(`${stats.vencidos} NPCs` + (resumoFaltam ? ` (${resumoFaltam})` : ''));
       if (gin.fazerGinasio || gin.fazerLiga) p.push(`ginásios/liga ${ginStats.vencidos}✓ ${ginStats.derrotas}✗`);
       for (const [r, v] of ligaRes) p.push(`Liga ${r} ${v}`);
       texto = p.join(' · ');

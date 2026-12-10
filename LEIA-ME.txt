@@ -93,12 +93,21 @@ O QUE ELE RESOLVE SOZINHO
 - Derrota: pula o NPC. 3 derrotas seguidas = para (cure o time).
 - Janelas "Já batalhamos hoje", "Novo golpe" e telas que travam
   o mapa: fecha sozinho (o golpe dá pra aprender depois).
+- Pode deixar o navegador minimizado ou em outra aba: o jogo
+  continua rodando normal.
+- No fim ele confere com o "Faltam N" do jogo: se ainda faltar
+  NPC que ele não viu, abre o mapa de novo e continua. A
+  mensagem final explica o que sobrou (📋 faltam N: bloqueados,
+  pedem insígnia, sem ícone azul, derrotas...).
 
 PROBLEMAS
 ---------
 - "Python não encontrado": reinstale marcando "Add to PATH".
 - Abriu deslogado / erro de login do Google: faça o login
   SEMPRE pelo 2-LOGIN.bat.
+- Concluiu mas ainda faltam NPCs "que não apareceram na lista":
+  mande pro suporte o arquivo diagnostico-lista.html que ele
+  cria na pasta do macro.
 - Ele não desafia o NPC: veja se a tecla Z (interagir) funciona
   no seu jogo quando você está na frente de um NPC.
 - Quer outro navegador (ex.: o jogo trava no Brave)? Rode o

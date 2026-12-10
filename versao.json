@@ -1,10 +1,10 @@
 {
-  "versao": "2.3.0",
-  "notas": "Mais leve e rápido nos caminhos · avisos do Windows (terminou / precisa de você) · painel novo com barra, insígnias e modo mini · NPC que anda (calibra o clique 1 vez) · tela de dicas na 1ª vez",
+  "versao": "2.3.1",
+  "notas": "Não conclui mais antes da hora (lê a lista nova do jogo, que joga os vencidos pro fim, e confere com o 'Faltam') · funciona com o navegador minimizado ou em outra aba · mensagem final explica os NPCs que faltam",
   "arquivos": {
-    "rota_npc.py": "dab6040da40418271818e3506fecf33de8041e4202235a2a833240c2c8b9835c",
-    "pokeafk-rota-npc.user.js": "b24747c2ce98888fd3c62f8846d94f22f3c76c9f0e5f543ba5533092c70f58b4",
+    "rota_npc.py": "494fecd1758992c46c7238d33b3ef38ac4a3b375dfe53421907f2d92643e5fea",
+    "pokeafk-rota-npc.user.js": "99a7faeff02ed8fcb15f2ca9da4500179e69c8f1c0f96d6ac0c884f081ae46dc",
     "atualizar.py": "18d1896da8501fa194ea671334b151bcdf8b4e7a7617637ba14309771dbe04ab",
-    "LEIA-ME.txt": "483371a8a3f49023bd0bde1223f08807ec57c6020a5e95e1343d568c8de11b15"
+    "LEIA-ME.txt": "af11d1b811179ae0f8f16ee412a043db6beef424064fcb3f4b97e595c8e7caa2"
   }
 }

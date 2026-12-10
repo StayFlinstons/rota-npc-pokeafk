@@ -285,6 +285,48 @@ def avisar_windows(titulo, texto):
         pass
 
 
+# Roda antes do jogo carregar (em toda página): mantém o loop do jogo vivo com a janela
+# minimizada ou com outra aba na frente (o navegador para os quadros e o jogo congelava).
+ANTI_CONGELAR = r"""
+(() => {
+  // Janela minimizada / outra aba na frente: o navegador para de chamar o requestAnimationFrame
+  // (o loop do jogo) e o jogo congela. Aqui o loop continua por um relógio reserva (~30 quadros/s)
+  // quando os quadros normais param. Com a janela à vista, quem manda são os quadros normais.
+  if (window.__rotaAntiCongelar) return;
+  window.__rotaAntiCongelar = true;
+  const nRAF = window.requestAnimationFrame.bind(window);
+  let seq = 0, fila = new Map(), nativoPendente = false, ultimo = performance.now();
+  function rodar(t) {
+    ultimo = performance.now();
+    const agora = fila; fila = new Map();
+    for (const cb of agora.values()) {
+      try { cb(t); } catch (e) { setTimeout(() => { throw e; }); }
+    }
+  }
+  function nativo(t) { nativoPendente = false; rodar(t); }
+  window.requestAnimationFrame = function (cb) {
+    const id = ++seq;
+    fila.set(id, cb);
+    if (!nativoPendente) { nativoPendente = true; nRAF(nativo); }
+    return id;
+  };
+  window.cancelAnimationFrame = function (id) { fila.delete(id); };
+  setInterval(() => {
+    if (fila.size && performance.now() - ultimo > 20) rodar(performance.now());
+  }, 16);
+})();
+"""
+
+
+async def salvar_diagnostico(html):
+    """O macro manda o pedaço da página (lista de NPCs) quando algo não bate: fica na pasta do macro."""
+    try:
+        (PASTA / "diagnostico-lista.html").write_text(str(html)[:3_000_000], encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
 async def main(forcado=None, conta=1):
     if not SCRIPT_JS.exists():
         sys.exit(f"Não achei {SCRIPT_JS.name} na mesma pasta deste arquivo.")
@@ -331,7 +373,9 @@ async def main(forcado=None, conta=1):
                     pass
 
             await page.expose_function("__rotaAviso", aviso)
+            await page.expose_function("__rotaDiag", salvar_diagnostico)
 
+        await ctx.add_init_script(ANTI_CONGELAR)
         await ctx.add_init_script(injetar)
         ctx.on("page", lambda pg: asyncio.ensure_future(preparar(pg)))
 
