@@ -1,10 +1,10 @@
 {
-  "versao": "2.1.0",
-  "notas": "Ginásios! Ensine o caminho até o líder 1 vez (vale pra todas as contas); escolha regiões; painel novo mais limpo (⚙ guarda as opções)",
+  "versao": "2.2.0",
+  "notas": "Liga Pokémon! Botão Liga no painel: faz Elite 4 e Campeão depois dos ginásios (ensina o caminho de cada sala 1 vez)",
   "arquivos": {
     "rota_npc.py": "c27de3056167409194f47d904715dd10b95109f0c5258f735b382a629fb2ec44",
-    "pokeafk-rota-npc.user.js": "1e8a7e35a0497fb7de2d0db5542c2a444633ed3181f034f43d7f4a523d653608",
+    "pokeafk-rota-npc.user.js": "c1a8fb40a761b50f239101b8ce1c121b47684d965ef81da906c8797f19463d3f",
     "atualizar.py": "18d1896da8501fa194ea671334b151bcdf8b4e7a7617637ba14309771dbe04ab",
-    "LEIA-ME.txt": "1ca58a434c8bbedbf9f99427377ebeefd44ab1e1972024ac25d61de6f23a5c99"
+    "LEIA-ME.txt": "7122f57a9d184e56531768de184bbb73dc6b05abff06b82a44f423a70a6ac86c"
   }
 }

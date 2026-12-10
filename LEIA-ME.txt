@@ -38,8 +38,8 @@ VÁRIAS CONTAS (até 5)
 
 PAINEL
 ------
-- NPCs / Ginásios: liga o que fazer (os dois = NPCs e depois
-  os ginásios). Ginásios vem desligado.
+- NPCs / Ginásios / Liga: liga o que fazer (na ordem: NPCs,
+  ginásios, Liga). Ginásios e Liga vêm desligados.
 - ⚙ (engrenagem): velocidade (se errar cliques, use uma mais
   lenta), regiões dos ginásios (padrão: Kanto) e os botões
   abaixo.
@@ -60,6 +60,15 @@ GINÁSIOS
   (dá pra ensinar numa conta que já fez os ginásios).
 - 📍 Esquecer caminhos: apaga tudo e ele pede de novo.
 - Pokémon repetido na equipe: o jogo não deixa; ele para e avisa.
+
+LIGA POKÉMON
+------------
+- Depois dos ginásios ele clica no "Ir" da Liga e faz as salas
+  em sequência (Elite 1 a 4 e Campeão). Perdeu: para por hoje.
+- 1ª vez, uma faixa amarela por membro: no 1º clique na porta
+  do Centro Pokémon, na porta da sala e no membro; nos outros,
+  na porta da próxima sala e no membro.
+- Conta que já fez a Liga hoje: ⚙ > 🧭 ensina sem batalhar.
 
 O QUE ELE RESOLVE SOZINHO
 -------------------------

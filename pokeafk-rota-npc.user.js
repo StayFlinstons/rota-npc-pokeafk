@@ -1,5 +1,5 @@
 /*
- * ROTA NPC · PokeAFK  (v2.1: NPCs + ginásios)
+ * ROTA NPC · PokeAFK  (v2.2: NPCs + ginásios + Liga Pokémon)
  *
  * Injetado pelo rota_npc.py (Playwright). Os cliques e teclas vão pelo próprio navegador
  * (eventos de verdade, sem usar o seu mouse).
@@ -518,7 +518,7 @@
   // Os caminhos valem pra todas as contas (arquivo ginasios-caminhos.json, via rota_npc.py).
   const STORE_GIN = 'pokeafk_rota_ginasios_v1';
   const gin = (() => {
-    const g = { fazerNpc: true, fazerGinasio: false, icone: null, pos: {} };
+    const g = { fazerNpc: true, fazerGinasio: false, fazerLiga: false, icone: null, pos: {} };
     try { Object.assign(g, JSON.parse(localStorage.getItem(STORE_GIN) || '{}')); } catch {}
     if (!g.pos || typeof g.pos !== 'object') g.pos = {};
     return g;
@@ -567,7 +567,9 @@
   /** Cards dos líderes: { nome, status, ir, desafiar } na ordem da tela. */
   function lerGinasios() {
     const out = [];
+    const liga = (lerLiga() || {}).card;
     for (const st of porTexto(RE_STATUS, { soNaTela: false })) {
+      if (liga && liga.contains(st)) continue; // os membros da Liga não são ginásios
       let card = st;
       // sobe até o card do líder: para antes de juntar outro líder (outro status ou outro "Nv.")
       // — se só 1 líder tiver status (conta nova), sem isso subiria até a tela inteira
@@ -725,14 +727,14 @@
   const ehLider = () => porTexto(/^LIDER$/).length > 0;
 
   /** Do lado de fora (depois do "Ir"): entra e desafia o líder. 'ok' | 'pulado' | 'falhou' | 'ja-vencido' */
-  async function lutarNoGinasio(g) {
+  async function lutarNoGinasio(g, msgEnsino) {
     // O caminho = os cliques que a pessoa fez: porta, chão (se o líder estiver fora da tela ou
     // coberto pela barra) e o líder. Repete com o mesmo intervalo que ela usou (1,5 s a 8 s).
     const abriu = () => janelaDesafio() || emBatalha() || popupJaBatalhou();
     const k = chaveGin(g);
     const passos = (gin.pos[k] || {}).passos;
     if (passos && passos.length && passos.every(posValida)) {
-      log(`entrando e indo até o líder ${g.nomeBonito} (${passos.length} clique${passos.length > 1 ? 's' : ''})`);
+      log(`indo até ${g.nomeBonito} (${passos.length} clique${passos.length > 1 ? 's' : ''})`);
       for (let i = 0; i < passos.length; i++) {
         if (i && await waitFor(abriu, Math.min(8000, Math.max(1500, passos[i].dt || 0)))) break;
         await clicarPos(passos[i]);
@@ -741,16 +743,15 @@
       const outros = tamanhosSalvos(g);
       if (outros.length) log(`⚠ o jogo desta janela está com ${tamanhoAgora().join('x')} e o caminho foi ensinado com ` +
         `${outros.join(' / ')}. Deixe as janelas do mesmo tamanho (maximizadas no mesmo monitor) ou ensine pra esse tamanho também`);
-      const seq = await ensinarCaminho(`Clique na PORTA e depois no LÍDER ${g.nomeBonito}. Se ele estiver escondido, ` +
-        'clique no chão pra chegar perto e depois nele (só desta vez)', abriu);
+      const seq = await ensinarCaminho(msgEnsino || (`Clique na PORTA e depois no LÍDER ${g.nomeBonito}. Se ele estiver escondido, ` +
+        'clique no chão pra chegar perto e depois nele (só desta vez)'), abriu);
       if (!seq) return 'pulado';
       gin.pos[k] = { passos: seq, quando: Date.now() }; saveGin(); salvarCompartilhado();
-      log(`✔ caminho do ginásio de ${g.nomeBonito} guardado (${seq.length} clique${seq.length > 1 ? 's' : ''})`);
+      log(`✔ caminho até ${g.nomeBonito} guardado (${seq.length} clique${seq.length > 1 ? 's' : ''})`);
     }
     if (!(await waitFor(abriu, 25000))) return 'falhou';
     if (popupJaBatalhou()) { await fecharPopups(); return 'ja-vencido'; }
     if (janelaDesafio()) {
-      if (!ehLider()) log('⚠ a janela de desafio não é do líder (treinador do ginásio?) — lutando mesmo assim');
       log('janela de desafio → LUTAR');
       if (!(await clicarLutar())) return 'falhou';
     }
@@ -773,9 +774,69 @@
     return !!(await waitFor(() => regiaoAtual() === reg || (regiaoAtual() && regiaoAtual() !== antes), 3000));
   }
 
+  /* ---- LIGA POKÉMON (fica embaixo dos ginásios no menu) ----
+   * O "Ir" da Liga leva pra frente do Centro Pokémon. Dali é uma sequência de salas: cada membro
+   * (Elite 1..4, Campeão) é um "trecho" de caminho ensinado à parte, que termina na janela de desafio:
+   *   trecho 0: porta do Centro → porta da sala → Lorelei     trecho 1..4: porta da próxima sala → membro
+   * Depois de vencer, o personagem fica parado na sala, então o trecho seguinte sempre começa igual. */
+  const ligaFeita = new Set(); // regiões cuja Liga já foi tentada nesta rodada
+  function lerLiga() {
+    const t = porTexto(/^LIGA POKEMON$/, { soNaTela: false })[0];
+    if (!t) return null;
+    const temIr = (el) => porTexto(RE_IR, { root: el, soNaTela: false }).length > 0;
+    const temMembro = (el) => /ELITE ?\d|CAMPEA/.test(txt(el));
+    let card = t;
+    while (!(temIr(card) && temMembro(card))) {
+      card = card.parentElement;
+      if (!card || card === document.body || /ESTOJO DE /.test(txt(card))) return null;
+    }
+    const linhas = (card.innerText || '').split('\n').map(s => s.trim()).filter(Boolean);
+    const membros = [];
+    linhas.forEach((l, i) => { if (i && /^(elite ?\d|campe[aã]o)/i.test(l)) membros.push(linhas[i - 1]); });
+    return {
+      card, membros, ir: porTexto(RE_IR, { root: card, soNaTela: false })[0] || null,
+      feitos: porTexto(/^VENCIDO HOJE$/, { root: card, soNaTela: false }).length,
+    };
+  }
+
+  async function fazerLiga(reg, nomeReg) {
+    const lc = lerLiga();
+    if (!lc || !lc.ir) { log(`🏆 ${nomeReg}: não achei a Liga Pokémon no menu`); await tecla('Escape'); return; }
+    const n = lc.membros.length || 5;
+    if (!modoCaminhos && lc.membros.length && lc.feitos >= lc.membros.length) {
+      log(`🏆 Liga de ${nomeReg}: já feita hoje`); await tecla('Escape'); return;
+    }
+    log(`🏆 Liga de ${nomeReg}: indo (${lc.membros.join(' → ') || n + ' batalhas'})`);
+    await clicar(lc.ir);
+    if (!(await waitFor(() => !painelGinasio(), 6000))) { await tecla('Escape'); await waitFor(() => !painelGinasio(), 2000); }
+    await pausa(2); await sleep(800); // teleporte
+    for (let i = 0; i < n && running; i++) {
+      const nome = lc.membros[i] || `membro ${i + 1}`;
+      const alvo = { nome: `LIGA ${reg}#${i}`, nomeBonito: nome };
+      const msg = i === 0
+        ? `Liga: clique na PORTA do Centro Pokémon, depois na porta da sala e em ${nome} (quantos cliques precisar; só desta vez)`
+        : `Liga: clique na porta da próxima sala e depois em ${nome} (quantos cliques precisar; só desta vez)`;
+      await fecharPopups();
+      const res = await lutarNoGinasio(alvo, msg);
+      if (res === 'pulado') { log(`🏆 ${nome}: pulado (ninguém clicou) → fim da Liga por agora`); return; }
+      if (res === 'falhou') {
+        log(`🏆 ${nome}: a batalha não abriu → na próxima vez vou pedir esse caminho de novo`);
+        gin.pos[chaveGin(alvo)] = { apagado: true, quando: Date.now() }; saveGin(); salvarCompartilhado();
+        return;
+      }
+      if (res === 'ja-vencido') { log(`✔ ${nome}: ${modoCaminhos ? 'caminho OK' : 'já vencido hoje'} → próximo`); await sleep(800); continue; }
+      log('batalhando…');
+      const r = await esperarFimBatalha();
+      if (r === 'derrota') { ginStats.derrotas++; log(`🏆 ${nome}: derrota → fim da Liga por hoje`); return; }
+      if (r === 'vitoria') ginStats.vencidos++;
+      await pausa(1); await sleep(1000); // a sala libera a porta
+    }
+    if (running) log(`🏆 Liga de ${nomeReg} concluída!`);
+  }
+
   async function loopGinasio() {
     await lerCompartilhado();
-    log('🏟 Ginásios: começando (' + gin.regioes.map(r => r[0] + r.slice(1).toLowerCase()).join(', ') + ')');
+    log((gin.fazerGinasio ? '🏟 Ginásios' : '') + (gin.fazerLiga ? (gin.fazerGinasio ? ' + 🏆 Liga' : '🏆 Liga') : '') + ': começando (' + gin.regioes.map(r => r[0] + r.slice(1).toLowerCase()).join(', ') + ')');
     for (const reg of REGIOES.map(norm).filter(r => gin.regioes.includes(r))) {
       if (!running) break;
       const r = await fazerRegiao(reg);
@@ -800,13 +861,18 @@
       }
       const lista = lerGinasios();
       // modo caminhos: passa também nos VENCIDO HOJE (o "Já batalhamos hoje" prova que o caminho chegou no líder)
-      const g = lista.find(x => (modoCaminhos || x.status !== 'VENCIDO HOJE') && !ginFim.has(x.nome) && (ginTentativas.get(x.nome) || 0) < 2);
+      const fazGin = gin.fazerGinasio || (modoCaminhos && !gin.fazerLiga);
+      const g = fazGin && lista.find(x => (modoCaminhos || x.status !== 'VENCIDO HOJE') && !ginFim.has(x.nome) && (ginTentativas.get(x.nome) || 0) < 2);
       if (!g) {
-        const vh = lista.filter(x => x.status === 'VENCIDO HOJE').length;
+        if (fazGin && !ligaFeita.has(reg)) {
+          const vh = lista.filter(x => x.status === 'VENCIDO HOJE').length;
+          const daqui = new Set(lista.map(x => x.nome));
+          const outros = [...ginFim].filter(([n, m]) => m !== 'vitória' && daqui.has(n)).map(([n, m]) => `${n}: ${m}`);
+          log(`🏟 ${nomeReg} concluída: ${vh}/${lista.length} vencidos hoje` + (outros.length ? ' · ' + outros.join(', ') : ''));
+        }
+        // depois dos ginásios: a Liga da região (1 vez por rodada)
+        if (gin.fazerLiga && !ligaFeita.has(reg)) { ligaFeita.add(reg); await fazerLiga(reg, nomeReg); continue; }
         await tecla('Escape');
-        const daqui = new Set(lista.map(x => x.nome));
-        const outros = [...ginFim].filter(([n, m]) => m !== 'vitória' && daqui.has(n)).map(([n, m]) => `${n}: ${m}`);
-        log(`🏟 ${nomeReg} concluída: ${vh}/${lista.length} vencidos hoje` + (outros.length ? ' · ' + outros.join(', ') : ''));
         return true;
       }
       ginTentativas.set(g.nome, (ginTentativas.get(g.nome) || 0) + 1);
@@ -977,23 +1043,23 @@
   let modoCaminhos = false; // botão 🧭: só ginásios, inclusive os já vencidos hoje
   async function start(caminhos = false) {
     if (running) return;
-    if (!caminhos && !gin.fazerNpc && !gin.fazerGinasio) { log('ligue NPCs e/ou Ginásios no painel'); return; }
+    if (!caminhos && !gin.fazerNpc && !gin.fazerGinasio && !gin.fazerLiga) { log('ligue NPCs, Ginásios e/ou Liga no painel'); return; }
     modoCaminhos = caminhos;
-    if (caminhos) { ginTentativas.clear(); ginFim.clear(); log('🧭 Ensinar/testar caminhos: passando em todos os líderes das regiões marcadas'); }
+    if (caminhos) { ginTentativas.clear(); ginFim.clear(); ligaFeita.clear(); log('🧭 Ensinar/testar caminhos: passando em todos os líderes das regiões marcadas'); }
     if (relogio.concluida) {
       // rota nova depois de uma concluída: cronômetro do zero e tenta de novo os que foram pulados
       zerarRelogio();
       puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); semIconePorLocal.clear();
       repescagemFeita = false; sondados.clear();
-      ginTentativas.clear(); ginFim.clear(); ginStats.vencidos = 0; ginStats.derrotas = 0;
+      ginTentativas.clear(); ginFim.clear(); ligaFeita.clear(); ginStats.vencidos = 0; ginStats.derrotas = 0;
     }
     running = true; ultimoNpc = null; relogio.desde = Date.now(); render();
     try {
       let ok = true;
-      if (caminhos) { await loopGinasio(); ginTentativas.clear(); ginFim.clear(); }
+      if (caminhos) { await loopGinasio(); ginTentativas.clear(); ginFim.clear(); ligaFeita.clear(); }
       else {
         if (gin.fazerNpc) ok = await loop();
-        if (ok && running && gin.fazerGinasio) ok = await loopGinasio();
+        if (ok && running && (gin.fazerGinasio || gin.fazerLiga)) ok = await loopGinasio();
         if (ok && running) relogio.concluida = true;
       }
     }
@@ -1029,7 +1095,7 @@
       .tm{display:flex;align-items:baseline;gap:8px;margin-top:8px}
       .tm b{font-size:20px;font-variant-numeric:tabular-nums;font-weight:650} .tm span{color:var(--mu)}
       .chips{display:flex;gap:6px;margin-top:8px}
-      .chip{flex:1;border-radius:999px;color:var(--mu)} .chip.on{color:#fff;background:#22c55e26;border-color:#22c55e80}
+      .chip{flex:1;border-radius:999px;color:var(--mu);padding:5px 4px} .chip.on{color:#fff;background:#22c55e26;border-color:#22c55e80}
       .st{margin-top:6px;color:var(--mu);font-size:11px}
       .av{display:none;margin-top:8px;padding:8px;border-radius:10px;background:#f5c542;color:#1a1a1a;font-weight:600;gap:6px;align-items:center}
       .av.vis{display:flex} .av span{flex:1} .av button{color:#1a1a1a;background:#0000001a;border:0}
@@ -1053,12 +1119,13 @@
         <div class="chips">
           <button class="chip" id="tNpc" title="Fazer a rota de NPCs"></button>
           <button class="chip" id="tGin" title="Fazer os ginásios (depois dos NPCs)"></button>
+          <button class="chip" id="tLiga" title="Fazer a Liga Pokémon (depois dos ginásios)"></button>
         </div>
         <div class="st" id="st"></div>
         <div class="av" id="av"><span id="avt"></span><button id="pular">Pular</button></div>
         <div class="cfg" id="cfg">
           <div class="lb">Velocidade</div><div class="seg" id="vel"></div>
-          <div class="lb">Regiões dos ginásios</div><div class="regs" id="regs"></div>
+          <div class="lb">Regiões (ginásios e Liga)</div><div class="regs" id="regs"></div>
           <div class="acts">
             <button id="cam" title="Passa em TODOS os líderes, até os já vencidos hoje (o 'Já batalhamos hoje' mostra que o caminho chegou)">🧭 Ensinar / testar caminhos</button>
             <button id="esq" title="Apaga os caminhos ensinados (em todas as contas)">📍 Esquecer caminhos</button>
@@ -1089,10 +1156,11 @@
     if (stats.derrotas) partes.push(`${stats.derrotas} derrota(s)`);
     if (puladas.size) partes.push(`${puladas.size} pulado(s)`);
     if (f) partes.push(`${f} fechado(s)`);
-    if (ginStats.vencidos || ginStats.derrotas) partes.push(`ginásios ${ginStats.vencidos}✓ ${ginStats.derrotas}✗`);
+    if (ginStats.vencidos || ginStats.derrotas) partes.push(`ginásios/liga ${ginStats.vencidos}✓ ${ginStats.derrotas}✗`);
     $('st').textContent = partes.join(' · ');
     $('tNpc').textContent = 'NPCs'; $('tNpc').className = 'chip' + (gin.fazerNpc ? ' on' : '');
     $('tGin').textContent = 'Ginásios'; $('tGin').className = 'chip' + (gin.fazerGinasio ? ' on' : '');
+    $('tLiga').textContent = 'Liga'; $('tLiga').className = 'chip' + (gin.fazerLiga ? ' on' : '');
     for (const b of $('vel').children) b.className = b.dataset.v === cfg.velocidade ? 'on' : '';
     for (const b of $('regs').children) b.className = gin.regioes.includes(b.dataset.reg) ? 'on' : '';
     $('log').textContent = logs.join('\n');
@@ -1131,6 +1199,7 @@
   $('log').onclick = () => $('log').classList.toggle('ab');
   $('tNpc').onclick = () => { gin.fazerNpc = !gin.fazerNpc; saveGin(); render(); };
   $('tGin').onclick = () => { gin.fazerGinasio = !gin.fazerGinasio; saveGin(); render(); };
+  $('tLiga').onclick = () => { gin.fazerLiga = !gin.fazerLiga; saveGin(); render(); };
   $('cam').onclick = () => { if (!running) start(true); };
   $('esq').onclick = () => {
     if (!confirm('Esquecer os caminhos dos ginásios em TODAS as contas? Ele vai pedir pra ensinar de novo.')) return;
