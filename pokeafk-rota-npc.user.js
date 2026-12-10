@@ -1,5 +1,5 @@
 /*
- * ROTA NPC · PokeAFK  (v2.2: NPCs + ginásios + Liga Pokémon)
+ * ROTA NPC · PokeAFK  (v2.3: NPCs + ginásios + Liga · avisos do Windows · painel novo)
  *
  * Injetado pelo rota_npc.py (Playwright). Os cliques e teclas vão pelo próprio navegador
  * (eventos de verdade, sem usar o seu mouse).
@@ -121,7 +121,22 @@
   /* ============================ DOM ============================ */
   const norm = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
     .replace(/\s+/g, ' ').trim().toUpperCase();
-  const txt = (el) => norm(el.textContent);
+  // Texto normalizado de cada elemento fica guardado (normalizar é caro e o macro olha a página
+  // várias vezes por segundo). Quando um pedaço da página muda, só ele e os "pais" dele são
+  // recalculados (MutationObserver), o resto continua valendo.
+  let txtCache = new WeakMap();
+  const invalidar = (muts) => {
+    for (const m of muts) {
+      for (let n = m.target.nodeType === 1 ? m.target : m.target.parentElement; n; n = n.parentElement) txtCache.delete(n);
+    }
+  };
+  const observador = new MutationObserver(invalidar);
+  observador.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  const txt = (el) => {
+    let t = txtCache.get(el);
+    if (t === undefined) { t = norm(el.textContent); txtCache.set(el, t); }
+    return t;
+  };
 
   function temTamanho(el) {
     if (!el || !el.isConnected) return false;
@@ -138,6 +153,7 @@
 
   /** Elementos "mais profundos" cujo texto bate com a regex. */
   function porTexto(re, { root = document.body, soNaTela = true } = {}) {
+    invalidar(observador.takeRecords()); // mudanças que ainda não foram avisadas
     const out = [];
     for (const el of root.querySelectorAll('*')) {
       if (el === host || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
@@ -375,24 +391,29 @@
   const sinaisBatalha = () => porTexto(exato(cfg.sinaisBatalha)).length > 0;
   const COR_ICONE = [40, 124, 224]; // azul do ícone, medido no jogo
 
-  /** Lê pixels do canvas do jogo (null se o navegador não deixar, ex.: WebGL). */
+  /** Lê pixels do canvas do jogo numa cópia reduzida (1 pixel a cada 2 px da tela, sem borrar as cores).
+   *  Numa tela 2560x1216 isso é 4x menos dado que a cópia inteira. null = não deu pra ler (ex.: WebGL). */
+  let offCv = null;
   function pixelsCanvas(cv) {
     try {
-      const off = document.createElement('canvas');
-      off.width = cv.width; off.height = cv.height;
-      const ctx = off.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(cv, 0, 0);
-      const d = ctx.getImageData(0, 0, off.width, off.height);
+      const r = cv.getBoundingClientRect();
+      const w = Math.max(1, Math.round(r.width / 2)), h = Math.max(1, Math.round(r.height / 2));
+      offCv = offCv || document.createElement('canvas');
+      if (offCv.width !== w || offCv.height !== h) { offCv.width = w; offCv.height = h; }
+      const ctx = offCv.getContext('2d', { willReadFrequently: true });
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(cv, 0, 0, w, h);
+      const d = ctx.getImageData(0, 0, w, h);
       // tudo preto/transparente = não legível
       let algo = false;
       for (let i = 0; i < d.data.length; i += 4 * 997) if (d.data[i + 3] && (d.data[i] || d.data[i + 1] || d.data[i + 2])) { algo = true; break; }
       return algo ? d : null;
     } catch { return null; }
   }
-  /** Procura no canvas manchas da cor do ícone; devolve o centro (em px de tela) da mais perto do centro. */
-  function iconeCanvas(cv, cor) {
-    const d = pixelsCanvas(cv); if (!d) return null;
-    const r = cv.getBoundingClientRect(), s = r.width / cv.width;
+  /** Procura manchas da cor do ícone; devolve o centro (em px de tela) da mais perto do centro. */
+  function iconeCanvas(cv, cor, d) {
+    d = d || pixelsCanvas(cv); if (!d) return null;
+    const r = cv.getBoundingClientRect(), s = r.width / d.width;
     const passo = Math.max(1, Math.round(2 / s)), celula = Math.round(40 / s), tol = 28;
     const grupos = new Map();
     for (let y = 0; y < d.height; y += passo) for (let x = 0; x < d.width; x += passo) {
@@ -418,8 +439,9 @@
   /** {x,y,h} do ícone azul mais perto do centro · null = não tem · {ilegivel} = não deu pra ler a tela */
   function localizarIcone() {
     const cv = document.querySelector('canvas');
-    if (!cv || !pixelsCanvas(cv)) return { ilegivel: true };
-    return iconeCanvas(cv, COR_ICONE);
+    const d = cv && pixelsCanvas(cv);
+    if (!d) return { ilegivel: true };
+    return iconeCanvas(cv, COR_ICONE, d);
   }
 
   const janelaDesafio = () => porTexto(cfg.tituloDesafio).length > 0;
@@ -441,6 +463,56 @@
   const pedeInsignia = () => porTexto(/VOLTE QUANDO TIVER/)
     .some(e => !npcAtual || txt(e).includes(npcAtual) || txt(e.parentElement || e).includes(npcAtual));
 
+  /* NPC que anda: o Z só pega o NPC colado no personagem. Clicando no NPC, o jogo anda até ele e
+   * abre o desafio. Onde fica o corpo dele em relação ao ícone azul a pessoa mostra UMA vez
+   * (calibração: clica no NPC com a faixa amarela) e vale pra todas as contas. */
+  const CHAVE_CALIB = 'NPC@calibragem';
+  const calibNpc = () => { const c = gin.pos[CHAVE_CALIB]; return c && !c.apagado && typeof c.dx === 'number' ? c : null; };
+  async function calibrarNpc(abriu) {
+    const msg = 'Calibrar: clique em cima do NPC (no corpo dele, não no ícone azul) — só desta vez';
+    log('👆 ' + msg); aviso(msg);
+    let clique = null, pulou = false;
+    ensino = { alvo: 'canvas', comIcone: true, resolve: (p) => { if (!clique) clique = p; } };
+    pularEnsino = () => { pulou = true; };
+    try {
+      const ini = Date.now();
+      while (!pulou && !clique && Date.now() - ini < 120000) await sleep(100);
+    } finally { ensino = null; pularEnsino = null; aviso(''); }
+    if (!clique || !clique.icone || clique.icone.ilegivel) { log('calibração pulada'); return false; }
+    // só vale se o clique abriu o desafio (prova que acertou o NPC)
+    if (!(await waitFor(abriu, 8000))) { log('o clique não abriu o desafio → calibração não guardada'); return false; }
+    const ic = clique.icone;
+    gin.pos[CHAVE_CALIB] = { dx: (clique.x - ic.x) / ic.h, dy: (clique.y - ic.y) / ic.h, quando: Date.now() };
+    saveGin(); salvarCompartilhado();
+    log('✔ clique no NPC calibrado (vale pra todas as contas)');
+    return true;
+  }
+  async function perseguirNpc(abriu) {
+    const c = calibNpc();
+    if (!c) return calibrarNpc(abriu);
+    for (let t = 0; t < 3 && running; t++) {
+      const loc = localizarIcone();
+      if (!loc || loc.ilegivel) return false;
+      const x = loc.x + c.dx * loc.h, y = loc.y + c.dy * loc.h;
+      // só clica se o ponto for o jogo mesmo (sem janela/menu do jogo por cima)
+      const sob = document.elementFromPoint(x, y);
+      if (!sob || sob.tagName !== 'CANVAS') { log('NPC coberto por alguma janela → não cliquei nele'); return false; }
+      log(`NPC longe/andando → clicando nele${t ? ' de novo' : ''}`);
+      await clickAt(x, y);
+      // espera abrir; se o ícone se mexer bastante (ele andou), clica de novo no lugar novo
+      const ini = Date.now();
+      while (Date.now() - ini < 3500) {
+        await sleep(200);
+        if (abriu()) return true;
+        const ag = localizarIcone();
+        if (ag && !ag.ilegivel && Math.hypot(ag.x - loc.x, ag.y - loc.y) > Math.max(30, loc.h * 1.5) && Date.now() - ini > 900) break;
+      }
+      await tecla(cfg.teclaInteragir); // chegou do lado: o Z pega
+      if (await waitFor(abriu, 1200)) return true;
+    }
+    return false;
+  }
+
   /** Retorna 'ok' | 'insignia' | 'sem-icone' | 'falhou'. */
   async function desafiar(nome = '') {
     npcAtual = nome;
@@ -450,12 +522,13 @@
     // Z = interagir com o NPC da frente. O ícone azul só diz se ele está liberado.
     const temIcone = await waitFor(() => !mapaAberto() && localizarIcone(), 3000);
     const abriu = () => janelaDesafio() || emBatalha() || pedeInsignia() || popupJaBatalhou();
+    let persegui = false;
     for (let i = 0; i < 3; i++) {
       checkRun();
       await fecharPopups();
-      log('tentando desafiar: tecla Z' + (i ? ' (de novo)' : ''));
-      await tecla(cfg.teclaInteragir);
-      if (await waitFor(abriu, !temIcone ? 1500 : i ? 2000 : cfg.timeoutInicioBatalha)) {
+      const jaAbriu = abriu();
+      if (!jaAbriu) { log('tentando desafiar: tecla Z' + (i > 0 ? ' (de novo)' : '')); await tecla(cfg.teclaInteragir); }
+      if (jaAbriu || await waitFor(abriu, !temIcone ? 1500 : i ? 2000 : cfg.timeoutInicioBatalha)) {
         if (popupJaBatalhou()) {
           const doProprio = npcAtual && porTexto(/JA BATALHAMOS HOJE/).some(e => txt(e.parentElement || e).includes(npcAtual)) ||
             npcAtual && porTexto(new RegExp('^' + npcAtual.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.?$')).length > 0;
@@ -470,6 +543,18 @@
         return 'insignia';
       }
       if (!temIcone) break; // sem ícone azul e o Z não abriu nada: NPC fechado
+      // o Z só pega o NPC colado no personagem: se ele andou, clica nele (o jogo anda até ele)
+      if (i === 0 && !persegui) {
+        persegui = true;
+        // só vai atrás se ele andou mesmo (ícone mudou de lugar) ou está longe do personagem (centro da tela);
+        // NPC parado do lado e o Z sem efeito = é outra coisa (janela aberta etc.), clicar não ajuda
+        const ag = localizarIcone();
+        const andou = ag && !ag.ilegivel && temIcone && !temIcone.ilegivel &&
+          Math.hypot(ag.x - temIcone.x, ag.y - temIcone.y) > Math.max(12, ag.h * 0.6);
+        const longe = ag && !ag.ilegivel && ag.dist > ag.h * 4;
+        const r = (andou || longe) && await perseguirNpc(abriu);
+        if (r) { i = -1; continue; } // abriu algo: o começo do laço trata (popup/desafio/batalha)
+      }
       await sleep(700);
     }
     await fecharPopups();
@@ -598,7 +683,8 @@
       // só cliques que caem NO JOGO (não na barra/janelas por cima dele)
       const cv = canvasJogo(); if (!cv || e.target !== cv) return;
       const r = cv.getBoundingClientRect();
-      ensino.resolve({ fx: (e.clientX - r.left) / r.width, fy: (e.clientY - r.top) / r.height, w: Math.round(r.width), h: Math.round(r.height), t: Date.now() });
+      ensino.resolve({ fx: (e.clientX - r.left) / r.width, fy: (e.clientY - r.top) / r.height, w: Math.round(r.width), h: Math.round(r.height), t: Date.now(),
+        x: e.clientX, y: e.clientY, icone: ensino.comIcone ? localizarIcone() : null });
     } else if (e.target.tagName !== 'CANVAS') {
       ensino.resolve({ el: e.target, x: e.clientX, y: e.clientY });
     }
@@ -726,6 +812,43 @@
   }
   const ehLider = () => porTexto(/^LIDER$/).length > 0;
 
+  /* ---- "a tela assentou?": compara miniaturas do jogo (64x36) a cada 150 ms ----
+   * Andando com a câmera seguindo ou trocando de mapa, a tela inteira muda muito; parado, quase nada
+   * (só neve/água/NPCs mexendo). Em sala fixa a câmera não anda, mas aí os pontos da tela também não
+   * mudam, então dá pra clicar o próximo (o jogo só muda o destino). Tela escura = carregando mapa. */
+  let miniCv = null;
+  function miniatura() {
+    const cv = canvasJogo(); if (!cv) return null;
+    try {
+      miniCv = miniCv || Object.assign(document.createElement('canvas'), { width: 64, height: 36 });
+      const c = miniCv.getContext('2d', { willReadFrequently: true });
+      c.drawImage(cv, 0, 0, 64, 36);
+      return c.getImageData(0, 0, 64, 36).data;
+    } catch { return null; }
+  }
+  const difMedia = (a, b) => { let s = 0; for (let i = 0; i < a.length; i += 4) s += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]); return s / (a.length / 4) / 3; };
+  // tela de carregamento: escura ou lisa (quase uma cor só, ex.: fundo cinza com "carregando")
+  const escura = (a) => {
+    const n = a.length / 4; let s = 0, s2 = 0;
+    for (let i = 0; i < a.length; i += 4) { const v = (a[i] + a[i + 1] + a[i + 2]) / 3; s += v; s2 += v * v; }
+    const m = s / n; return m < 14 || Math.sqrt(Math.max(0, s2 / n - m * m)) < 6;
+  };
+  /** Espera a tela ficar parada por ~0,6 s (no mínimo 0,9 s depois do clique). true = o desafio abriu antes. */
+  async function esperarAssentar(maxMs, abriu) {
+    const ini = Date.now();
+    let ant = miniatura(), quietas = 0;
+    if (!ant) return !!(await waitFor(abriu, maxMs)); // não dá pra ler a tela: espera o tempo todo
+    while (Date.now() - ini < maxMs) {
+      await sleep(150);
+      if (abriu()) return true;
+      const at = miniatura(); if (!at) continue;
+      quietas = difMedia(at, ant) < 2.5 && !escura(at) ? quietas + 1 : 0;
+      ant = at;
+      if (quietas >= 4 && Date.now() - ini >= 900) return false;
+    }
+    return false;
+  }
+
   /** Do lado de fora (depois do "Ir"): entra e desafia o líder. 'ok' | 'pulado' | 'falhou' | 'ja-vencido' */
   async function lutarNoGinasio(g, msgEnsino) {
     // O caminho = os cliques que a pessoa fez: porta, chão (se o líder estiver fora da tela ou
@@ -733,10 +856,18 @@
     const abriu = () => janelaDesafio() || emBatalha() || popupJaBatalhou();
     const k = chaveGin(g);
     const passos = (gin.pos[k] || {}).passos;
+    const lento = !!(gin.pos[k] || {}).lento;
     if (passos && passos.length && passos.every(posValida)) {
-      log(`indo até ${g.nomeBonito} (${passos.length} clique${passos.length > 1 ? 's' : ''})`);
+      log(`indo até ${g.nomeBonito} (${passos.length} clique${passos.length > 1 ? 's' : ''}${lento ? ', modo cuidadoso' : ''})`);
       for (let i = 0; i < passos.length; i++) {
-        if (i && await waitFor(abriu, Math.min(8000, Math.max(1500, passos[i].dt || 0)))) break;
+        if (i) {
+          const dt = passos[i].dt || 0;
+          // rápido: clica assim que a tela "assentar" (parou de andar/trocar de mapa), sem esperar o
+          // tempo que a pessoa esperou. Cuidadoso (se o rápido já falhou aqui): espera igual à pessoa.
+          const abriuAntes = lento ? await waitFor(abriu, Math.min(8000, Math.max(1500, dt)))
+                                   : await esperarAssentar(Math.min(10000, Math.max(1500, dt) + 2500), abriu);
+          if (abriuAntes) break;
+        }
         await clicarPos(passos[i]);
       }
     } else {
@@ -749,7 +880,15 @@
       gin.pos[k] = { passos: seq, quando: Date.now() }; saveGin(); salvarCompartilhado();
       log(`✔ caminho até ${g.nomeBonito} guardado (${seq.length} clique${seq.length > 1 ? 's' : ''})`);
     }
-    if (!(await waitFor(abriu, 25000))) return 'falhou';
+    if (!(await waitFor(abriu, 25000))) {
+      if (passos && !lento && gin.pos[k] && gin.pos[k].passos) {
+        // o modo rápido pode ter clicado cedo demais: nesse caminho, passa a esperar igual à pessoa
+        gin.pos[k].lento = true; saveGin();
+        log(`${g.nomeBonito}: não chegou no modo rápido → nesse caminho vou esperar com calma`);
+        return 'repetir';
+      }
+      return 'falhou';
+    }
     if (popupJaBatalhou()) { await fecharPopups(); return 'ja-vencido'; }
     if (janelaDesafio()) {
       log('janela de desafio → LUTAR');
@@ -780,6 +919,16 @@
    *   trecho 0: porta do Centro → porta da sala → Lorelei     trecho 1..4: porta da próxima sala → membro
    * Depois de vencer, o personagem fica parado na sala, então o trecho seguinte sempre começa igual. */
   const ligaFeita = new Set(); // regiões cuja Liga já foi tentada nesta rodada
+  const ligaRes = new Map(); // região -> resultado da Liga (pro aviso do Windows)
+  // pro painel: região -> Map(líder -> 'v' vencido | 'x' derrota | 'p' falta) e região -> andamento da Liga
+  const painelGin = new Map(), painelLiga = new Map();
+  function marcarGin(reg, lista) {
+    const m = painelGin.get(reg) || new Map();
+    for (const x of lista) if (x.status === 'VENCIDO HOJE') m.set(x.nome, 'v'); else if (!m.has(x.nome)) m.set(x.nome, 'p');
+    painelGin.set(reg, m); render();
+  }
+  function estadoGin(reg, nome, e) { const m = painelGin.get(reg); if (m) { m.set(nome, e); render(); } }
+  const ligaRepetida = new Set(); // regiões cuja Liga já foi refeita (depois do modo rápido falhar)
   function lerLiga() {
     const t = porTexto(/^LIGA POKEMON$/, { soNaTela: false })[0];
     if (!t) return null;
@@ -804,8 +953,10 @@
     if (!lc || !lc.ir) { log(`🏆 ${nomeReg}: não achei a Liga Pokémon no menu`); await tecla('Escape'); return; }
     const n = lc.membros.length || 5;
     if (!modoCaminhos && lc.membros.length && lc.feitos >= lc.membros.length) {
-      log(`🏆 Liga de ${nomeReg}: já feita hoje`); await tecla('Escape'); return;
+      painelLiga.set(reg, { feitos: lc.membros.length, total: lc.membros.length, perdeu: null }); render();
+      log(`🏆 Liga de ${nomeReg}: já feita hoje`); ligaRes.set(nomeReg, 'já feita'); await tecla('Escape'); return;
     }
+    painelLiga.set(reg, { feitos: Math.min(lc.feitos, n), total: n, perdeu: null });
     log(`🏆 Liga de ${nomeReg}: indo (${lc.membros.join(' → ') || n + ' batalhas'})`);
     await clicar(lc.ir);
     if (!(await waitFor(() => !painelGinasio(), 6000))) { await tecla('Escape'); await waitFor(() => !painelGinasio(), 2000); }
@@ -819,6 +970,7 @@
       await fecharPopups();
       const res = await lutarNoGinasio(alvo, msg);
       if (res === 'pulado') { log(`🏆 ${nome}: pulado (ninguém clicou) → fim da Liga por agora`); return; }
+      if (res === 'repetir') return 'repetir';
       if (res === 'falhou') {
         log(`🏆 ${nome}: a batalha não abriu → na próxima vez vou pedir esse caminho de novo`);
         gin.pos[chaveGin(alvo)] = { apagado: true, quando: Date.now() }; saveGin(); salvarCompartilhado();
@@ -827,11 +979,11 @@
       if (res === 'ja-vencido') { log(`✔ ${nome}: ${modoCaminhos ? 'caminho OK' : 'já vencido hoje'} → próximo`); await sleep(800); continue; }
       log('batalhando…');
       const r = await esperarFimBatalha();
-      if (r === 'derrota') { ginStats.derrotas++; log(`🏆 ${nome}: derrota → fim da Liga por hoje`); return; }
-      if (r === 'vitoria') ginStats.vencidos++;
+      if (r === 'derrota') { ginStats.derrotas++; painelLiga.get(reg).perdeu = nome; render(); ligaRes.set(nomeReg, `perdeu p/ ${nome}`); log(`🏆 ${nome}: derrota → fim da Liga por hoje`); return; }
+      if (r === 'vitoria') { ginStats.vencidos++; const pl = painelLiga.get(reg); pl.feitos = Math.min(pl.total, pl.feitos + 1); render(); }
       await pausa(1); await sleep(1000); // a sala libera a porta
     }
-    if (running) log(`🏆 Liga de ${nomeReg} concluída!`);
+    if (running) { log(`🏆 Liga de ${nomeReg} concluída!`); ligaRes.set(nomeReg, '✓'); }
   }
 
   async function loopGinasio() {
@@ -860,6 +1012,7 @@
         return false;
       }
       const lista = lerGinasios();
+      marcarGin(reg, lista);
       // modo caminhos: passa também nos VENCIDO HOJE (o "Já batalhamos hoje" prova que o caminho chegou no líder)
       const fazGin = gin.fazerGinasio || (modoCaminhos && !gin.fazerLiga);
       const g = fazGin && lista.find(x => (modoCaminhos || x.status !== 'VENCIDO HOJE') && !ginFim.has(x.nome) && (ginTentativas.get(x.nome) || 0) < 2);
@@ -871,7 +1024,11 @@
           log(`🏟 ${nomeReg} concluída: ${vh}/${lista.length} vencidos hoje` + (outros.length ? ' · ' + outros.join(', ') : ''));
         }
         // depois dos ginásios: a Liga da região (1 vez por rodada)
-        if (gin.fazerLiga && !ligaFeita.has(reg)) { ligaFeita.add(reg); await fazerLiga(reg, nomeReg); continue; }
+        if (gin.fazerLiga && !ligaFeita.has(reg)) {
+          ligaFeita.add(reg);
+          if ((await fazerLiga(reg, nomeReg)) === 'repetir' && !ligaRepetida.has(reg)) { ligaRepetida.add(reg); ligaFeita.delete(reg); }
+          continue;
+        }
         await tecla('Escape');
         return true;
       }
@@ -888,6 +1045,7 @@
         await pausa(2); await sleep(800); // teleporte
         const res = await lutarNoGinasio(g);
         if (res === 'pulado') { ginFim.set(g.nome, 'pulado'); log(g.nomeBonito + ': pulado (ninguém clicou)'); continue; }
+        if (res === 'repetir') { ginTentativas.set(g.nome, 0); continue; }
         if (res === 'ja-vencido') {
           ginFim.set(g.nome, modoCaminhos ? 'caminho ok' : 'já vencido hoje');
           if (modoCaminhos) log(`✔ ${g.nomeBonito}: caminho OK (chegou no líder; já batalhou hoje)`);
@@ -901,8 +1059,8 @@
       }
       log('batalhando…');
       const resultado = await esperarFimBatalha();
-      if (resultado === 'derrota') { ginStats.derrotas++; ginFim.set(g.nome, 'derrota'); log(g.nomeBonito + ': derrota → próximo'); }
-      else if (resultado === 'vitoria') { ginStats.vencidos++; ginFim.set(g.nome, 'vitória'); }
+      if (resultado === 'derrota') { ginStats.derrotas++; ginFim.set(g.nome, 'derrota'); estadoGin(reg, g.nome, 'x'); log(g.nomeBonito + ': derrota → próximo'); }
+      else if (resultado === 'vitoria') { ginStats.vencidos++; ginFim.set(g.nome, 'vitória'); estadoGin(reg, g.nome, 'v'); }
       await pausa(1);
     }
     return true;
@@ -1045,82 +1203,175 @@
     if (running) return;
     if (!caminhos && !gin.fazerNpc && !gin.fazerGinasio && !gin.fazerLiga) { log('ligue NPCs, Ginásios e/ou Liga no painel'); return; }
     modoCaminhos = caminhos;
-    if (caminhos) { ginTentativas.clear(); ginFim.clear(); ligaFeita.clear(); log('🧭 Ensinar/testar caminhos: passando em todos os líderes das regiões marcadas'); }
+    if (caminhos) { ginTentativas.clear(); ginFim.clear(); ligaFeita.clear(); ligaRepetida.clear(); log('🧭 Ensinar/testar caminhos: passando em todos os líderes das regiões marcadas'); }
     if (relogio.concluida) {
       // rota nova depois de uma concluída: cronômetro do zero e tenta de novo os que foram pulados
       zerarRelogio();
       puladas.clear(); tentativas.clear(); locaisBloqueados.clear(); semIconePorLocal.clear();
       repescagemFeita = false; sondados.clear();
-      ginTentativas.clear(); ginFim.clear(); ligaFeita.clear(); ginStats.vencidos = 0; ginStats.derrotas = 0;
+      ginTentativas.clear(); ginFim.clear(); ligaFeita.clear(); ligaRepetida.clear(); ginStats.vencidos = 0; ginStats.derrotas = 0; painelGin.clear(); painelLiga.clear();
     }
-    running = true; ultimoNpc = null; relogio.desde = Date.now(); render();
+    if ($('bv') && $('bv').classList.contains('vis')) $('bvOk').onclick();
+    running = true; ultimoNpc = null; relogio.desde = Date.now(); paradoPeloUsuario = false; ligaRes.clear(); render();
+    let ok = true, erro = null;
     try {
-      let ok = true;
-      if (caminhos) { await loopGinasio(); ginTentativas.clear(); ginFim.clear(); ligaFeita.clear(); }
+      if (caminhos) { await loopGinasio(); ginTentativas.clear(); ginFim.clear(); ligaFeita.clear(); ligaRepetida.clear(); }
       else {
         if (gin.fazerNpc) ok = await loop();
         if (ok && running && (gin.fazerGinasio || gin.fazerLiga)) ok = await loopGinasio();
         if (ok && running) relogio.concluida = true;
       }
     }
-    catch (e) { if (!(e instanceof Parado)) { console.error('[RotaNPC]', e); log('erro: ' + e.message); } }
+    catch (e) { if (!(e instanceof Parado)) { console.error('[RotaNPC]', e); log('erro: ' + e.message); erro = e.message; } }
     finally {
       if (relogio.desde) { relogio.acumulado += Date.now() - relogio.desde; relogio.desde = null; }
+      const eraCaminhos = modoCaminhos;
       running = false; modoCaminhos = false; render();
+      if (!paradoPeloUsuario) avisarFim(eraCaminhos, ok && !erro, erro);
     }
   }
-  const stop = () => { running = false; log('parado'); render(); };
+  let paradoPeloUsuario = false;
+  const stop = () => { paradoPeloUsuario = true; running = false; log('parado'); render(); };
+
+  /** Notificação do Windows no fim (o launcher mostra o balão). Parar com F8 não avisa. */
+  function avisarFim(caminhos, terminou, erro) {
+    if (cfg.avisar === false || typeof window.__rotaAviso !== 'function') return;
+    const titulo = `Rota NPC · Conta ${window.__rotaConta || 1}`;
+    let texto;
+    if (caminhos) texto = '🧭 Terminei de testar os caminhos';
+    else if (terminou) {
+      const p = [`✅ Terminou em ${fmtTempo(tempoMs())}`];
+      if (gin.fazerNpc) p.push(`${stats.vencidos} NPCs`);
+      if (gin.fazerGinasio || gin.fazerLiga) p.push(`ginásios/liga ${ginStats.vencidos}✓ ${ginStats.derrotas}✗`);
+      for (const [r, v] of ligaRes) p.push(`Liga ${r} ${v}`);
+      texto = p.join(' · ');
+    } else texto = '⚠ Parou sozinho: ' + (erro || (logs[0] || '').slice(9) || 'veja o painel');
+    try { window.__rotaAviso(titulo, texto); } catch {}
+  }
 
   /* ============================ PAINEL ============================ */
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;z-index:2147483647;right:14px;bottom:14px;';
   const shadow = host.attachShadow({ mode: 'open' });
+  // fonte do próprio jogo (se der pra pegar), pra o painel parecer parte dele
+  const fonteJogo = (() => {
+    try {
+      const el = porTexto(/^GINASIOS$|^MAPA$|^BOLSA$/, { soNaTela: false })[0] || document.body;
+      const f = getComputedStyle(el).fontFamily || '';
+      return /^\s*("?Times|serif)/i.test(f) ? '' : f;
+    } catch { return ''; }
+  })();
   shadow.innerHTML = `
     <style>
       :host{all:initial}
-      .p{--bg:#0f1420eb;--ln:#ffffff14;--tx:#e9eef8;--mu:#8b95a7;--ac:#4f7cff;--ok:#22c55e;--no:#ef4444;
-         font:12px/1.4 system-ui,'Segoe UI',sans-serif;color:var(--tx);background:var(--bg);
-         border:1px solid var(--ln);border-radius:14px;padding:10px;width:min(250px,80vw);
-         backdrop-filter:blur(8px);box-shadow:0 10px 30px #0009}
-      .h{display:flex;align-items:center;gap:6px;cursor:move;user-select:none}
-      .h b{flex:1;font-size:12px;letter-spacing:.2px} .h b small{color:var(--mu);font-weight:500}
-      .dot{width:7px;height:7px;border-radius:50%;background:var(--mu)} .dot.on{background:var(--ok);box-shadow:0 0 6px var(--ok)}
-      button{font:inherit;color:var(--tx);background:#ffffff0d;border:1px solid var(--ln);border-radius:8px;
-             padding:5px 8px;cursor:pointer;transition:background .15s}
-      button:hover{background:#ffffff1f}
-      .ic{padding:2px 7px;border:0;background:transparent;color:var(--mu)} .ic:hover{color:var(--tx)}
-      .go{width:100%;margin-top:8px;padding:8px;border:0;border-radius:10px;background:var(--ac);font-weight:600;
-          display:flex;justify-content:space-between;align-items:center}
-      .go:hover{background:#6b90ff} .go.s{background:var(--no)} .go kbd{font:inherit;opacity:.7;font-size:11px}
+      .w{--bg1:#17264a;--bg2:#0c152b;--bd:#2f6fe0;--bd2:#7fb0ff40;--tx:#eef3ff;--mu:#93a3c4;--ac:#2f7bff;
+         --ok:#34d399;--no:#f87171;--au:#fbbf24;
+         font:12px/1.4 ${fonteJogo ? fonteJogo + ',' : ''}system-ui,'Segoe UI',sans-serif;color:var(--tx)}
+      .p{background:linear-gradient(180deg,var(--bg1),var(--bg2));border:2px solid var(--bd);border-radius:12px;
+         padding:0 10px 10px;width:min(256px,80vw);max-height:calc(100vh - 28px);overflow:auto;scrollbar-width:thin;box-shadow:inset 0 0 0 1px var(--bd2),0 12px 32px #000a}
+      .h{display:flex;align-items:center;gap:6px;cursor:move;user-select:none;margin:0 -10px;padding:7px 10px;
+         border-bottom:1px solid var(--bd2);background:linear-gradient(180deg,#2f6fe033,#0000)}
+      .h b{flex:1;font-size:12px;letter-spacing:.8px;text-transform:uppercase} .h b small{color:var(--mu);font-weight:500;text-transform:none;letter-spacing:0}
+      .dot{width:8px;height:8px;border-radius:50%;background:var(--mu);flex:none}
+      .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok);animation:pul 1.4s infinite}
+      @keyframes pul{50%{opacity:.45}}
+      button{font:inherit;color:var(--tx);background:#ffffff0f;border:1px solid var(--bd2);border-radius:8px;
+             padding:5px 8px;cursor:pointer;transition:background .15s,border-color .15s}
+      button:hover{background:#ffffff1f;border-color:#7fb0ff80}
+      .ic{padding:2px 7px;border:0;background:transparent;color:var(--mu)} .ic:hover{color:var(--tx);background:transparent}
+      .go{width:100%;margin-top:9px;padding:8px 10px;border:1px solid #9cc4ff66;border-radius:10px;font-weight:700;
+          letter-spacing:.4px;background:linear-gradient(180deg,#4a8dff,#2563eb);display:flex;justify-content:space-between;align-items:center;
+          box-shadow:inset 0 1px 0 #ffffff40}
+      .go:hover{background:linear-gradient(180deg,#5c9bff,#2f6ff5)}
+      .go.s{background:linear-gradient(180deg,#f87171,#dc2626);border-color:#fecaca66}
+      .go kbd{font:inherit;opacity:.75;font-size:10px;padding:1px 5px;border-radius:5px;background:#0003}
       .tm{display:flex;align-items:baseline;gap:8px;margin-top:8px}
-      .tm b{font-size:20px;font-variant-numeric:tabular-nums;font-weight:650} .tm span{color:var(--mu)}
-      .chips{display:flex;gap:6px;margin-top:8px}
-      .chip{flex:1;border-radius:999px;color:var(--mu);padding:5px 4px} .chip.on{color:#fff;background:#22c55e26;border-color:#22c55e80}
-      .st{margin-top:6px;color:var(--mu);font-size:11px}
+      .tm b{font-size:21px;font-variant-numeric:tabular-nums;font-weight:700} .tm span{color:var(--mu)}
+      .agora{margin-top:4px;padding:5px 8px;border-radius:8px;background:#0006;border-left:3px solid var(--bd);
+             white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px}
+      .agora.on{border-left-color:var(--ok)}
+      .chips{display:flex;gap:5px;margin-top:8px}
+      .chip{flex:1;border-radius:999px;color:var(--mu);padding:4px 4px;font-size:11px}
+      .chip.on{color:#fff;background:#2f7bff40;border-color:#7fb0ffb0}
+      .prog{margin-top:8px;display:flex;flex-direction:column;gap:5px}
+      .row{display:flex;align-items:center;gap:7px;font-size:11px} .row>span{width:46px;color:var(--mu);flex:none;overflow:hidden;text-overflow:ellipsis}
+      .row>b{font-variant-numeric:tabular-nums;font-weight:600;min-width:50px;text-align:right}
+      .bar{flex:1;height:7px;border-radius:9px;background:#ffffff14;overflow:hidden;border:1px solid #ffffff10}
+      .bar i{display:block;height:100%;border-radius:9px;background:linear-gradient(90deg,#2f7bff,#34d399);transition:width .4s}
+      .dots{flex:1;display:flex;gap:4px;flex-wrap:wrap}
+      .dots i{width:10px;height:10px;border-radius:50%;background:#ffffff18;border:1px solid #ffffff30}
+      .dots i.v{background:var(--ok);border-color:#a7f3d0;box-shadow:0 0 5px #34d39999}
+      .dots i.x{background:var(--no);border-color:#fecaca}
+      .tro{font-size:11px;padding:0 5px;border-radius:999px;border:1px solid #ffffff30;color:var(--mu);white-space:nowrap}
+      .tro.v{color:#1a1a1a;background:var(--au);border-color:#fde68a} .tro.x{color:#fff;background:#f8717166;border-color:var(--no)}
+      .st{margin-top:6px;color:var(--mu);font-size:10.5px}
       .av{display:none;margin-top:8px;padding:8px;border-radius:10px;background:#f5c542;color:#1a1a1a;font-weight:600;gap:6px;align-items:center}
       .av.vis{display:flex} .av span{flex:1} .av button{color:#1a1a1a;background:#0000001a;border:0}
-      .lg{margin-top:8px;border-top:1px solid var(--ln);padding-top:6px}
-      .log{max-height:16px;overflow:hidden;font-size:11px;color:var(--mu);white-space:pre-wrap;cursor:pointer}
-      .log.ab{max-height:140px;overflow:auto}
-      .cfg{display:none;margin-top:8px;padding-top:8px;border-top:1px solid var(--ln)} .cfg.vis{display:block}
-      .lb{color:var(--mu);font-size:10px;text-transform:uppercase;letter-spacing:.6px;margin:6px 0 4px}
-      .seg{display:flex;gap:4px} .seg button{flex:1;padding:4px} .seg button.on{background:var(--ac);border-color:var(--ac)}
+      .lgb{margin-top:8px;width:100%;text-align:left;font-size:10.5px;color:var(--mu);background:transparent;border:0;border-top:1px solid var(--bd2);border-radius:0;padding:6px 0 0}
+      .lgb:hover{background:transparent;color:var(--tx)}
+      .log{display:none;max-height:150px;overflow:auto;font-size:10.5px;color:var(--mu);white-space:pre-wrap;margin-top:4px}
+      .log.ab{display:block}
+      .cfg{display:none;margin-top:8px;padding-top:6px;border-top:1px solid var(--bd2)} .cfg.vis{display:block}
+      .lb{color:var(--mu);font-size:10px;text-transform:uppercase;letter-spacing:.8px;margin:6px 0 4px}
+      .seg{display:flex;gap:4px} .seg button{flex:1;padding:4px} .seg button.on{background:var(--ac);border-color:#9cc4ff}
       .regs{display:flex;flex-wrap:wrap;gap:4px} .regs button{padding:3px 7px;border-radius:999px;font-size:11px;color:var(--mu)}
-      .regs button.on{color:#fff;background:#4f7cff33;border-color:#4f7cff99}
+      .regs button.on{color:#fff;background:#2f7bff40;border-color:#7fb0ffb0}
       .acts{display:flex;flex-direction:column;gap:4px;margin-top:8px} .acts button{text-align:left}
-      .min .body{display:none}
+      .pill{display:none;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;cursor:pointer;user-select:none;
+            background:linear-gradient(180deg,var(--bg1),var(--bg2));border:2px solid var(--bd);box-shadow:0 8px 22px #000a;
+            font-variant-numeric:tabular-nums;white-space:nowrap}
+      .pill b{font-size:13px} .pill span{color:var(--mu);font-size:11px}
+      .w.min .p{display:none} .w.min .pill{display:flex}
+      .bv{display:none;position:fixed;inset:0;background:#000a;align-items:center;justify-content:center;z-index:5}
+      .bv.vis{display:flex}
+      .bvc{width:min(460px,92vw);max-height:88vh;overflow:auto;background:linear-gradient(180deg,var(--bg1),var(--bg2));
+           border:2px solid var(--bd);border-radius:14px;box-shadow:inset 0 0 0 1px var(--bd2),0 20px 60px #000c;padding:16px 18px;font-size:13px}
+      .bvc h2{margin:0 0 2px;font-size:16px;letter-spacing:.6px;text-transform:uppercase}
+      .bvc .sub{color:var(--mu);margin-bottom:10px}
+      .bvc h3{margin:12px 0 6px;font-size:11px;color:var(--mu);text-transform:uppercase;letter-spacing:.8px}
+      .bvc ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:7px}
+      .bvc li{display:flex;gap:9px;align-items:flex-start;line-height:1.4}
+      .bvc li>i{font-style:normal;flex:none;width:22px;text-align:center}
+      .bvc li b{color:#fff}
+      .bvc kbd{font:inherit;font-size:11px;padding:0 5px;border-radius:4px;background:#ffffff1f;border:1px solid var(--bd2)}
+      .bvc .ok{width:100%;margin-top:14px;padding:9px;border:1px solid #9cc4ff66;border-radius:10px;font-weight:700;
+               background:linear-gradient(180deg,#4a8dff,#2563eb)}
     </style>
+    <div class="w">
+    <div class="bv" id="bv"><div class="bvc">
+      <h2>Bem-vindo ao Rota NPC</h2>
+      <div class="sub">Leia rapidinho: são as coisas do jogo que mais fazem o macro "pular" NPCs.</div>
+      <h3>Regras do jogo</h3>
+      <ul>
+        <li><i>🚫</i><span><b>Sem Pokémon repetidos na equipe.</b> O jogo não deixa batalhar com NPCs nem ginásios com 2 da mesma espécie.</span></li>
+        <li><i>🏅</i><span><b>Algumas áreas pedem insígnias.</b> Os NPCs de lá só liberam depois de vencer os ginásios. O macro pula esses e tenta de novo quando você tiver a insígnia.</span></li>
+        <li><i>🌊</i><span><b>NPCs na água precisam de Surf.</b> Tenha na equipe um Pokémon que saiba Surf, senão ele não chega neles.</span></li>
+        <li><i>📅</i><span><b>Cada NPC, ginásio e a Liga: 1 vez por dia.</b> Renova à meia-noite.</span></li>
+        <li><i>💪</i><span><b>Equipe forte e curada.</b> Se perder várias seguidas ele para e pede pra curar.</span></li>
+      </ul>
+      <h3>Como usar o macro</h3>
+      <ul>
+        <li><i>▶</i><span>Escolha <b>NPCs / Ginásios / Liga</b> no painel e aperte <kbd>F8</kbd> (de novo pra parar).</span></li>
+        <li><i>👆</i><span><b>Faixa amarela = ele precisa de você</b> (ensinar caminho do ginásio, calibrar o clique no NPC). É só na 1ª vez e vale pra todas as contas. Chega um aviso do Windows também.</span></li>
+        <li><i>🖥</i><span>Deixe o jogo <b>maximizado</b> (contas no mesmo tamanho de janela) e evite clicar no jogo enquanto ele roda.</span></li>
+        <li><i>⚙</i><span>Velocidade, regiões e mais opções ficam na engrenagem. Esta tela fica em <b>⚙ → ❓ Dicas</b>.</span></li>
+      </ul>
+      <button class="ok" id="bvOk">Entendi, vamos lá!</button>
+    </div></div>
+    <div class="pill" id="pill" title="Clique pra abrir o painel (dá pra arrastar)"><span class="dot" id="pdot"></span><b id="ptm"></b><span id="pinfo"></span></div>
     <div class="p">
       <div class="h"><span class="dot" id="dot"></span><b>Rota NPC${window.__rotaConta ? ' <small>· Conta ' + window.__rotaConta + '</small>' : ''}</b>
         <button class="ic" id="eng" title="Configurações">⚙</button><button class="ic" id="min" title="Minimizar">–</button></div>
       <div class="body">
         <button class="go" id="go"></button>
         <div class="tm"><b id="tm"></b><span id="est"></span></div>
+        <div class="agora" id="agora"></div>
         <div class="chips">
           <button class="chip" id="tNpc" title="Fazer a rota de NPCs"></button>
           <button class="chip" id="tGin" title="Fazer os ginásios (depois dos NPCs)"></button>
           <button class="chip" id="tLiga" title="Fazer a Liga Pokémon (depois dos ginásios)"></button>
         </div>
+        <div class="prog" id="prog"></div>
         <div class="st" id="st"></div>
         <div class="av" id="av"><span id="avt"></span><button id="pular">Pular</button></div>
         <div class="cfg" id="cfg">
@@ -1129,11 +1380,16 @@
           <div class="acts">
             <button id="cam" title="Passa em TODOS os líderes, até os já vencidos hoje (o 'Já batalhamos hoje' mostra que o caminho chegou)">🧭 Ensinar / testar caminhos</button>
             <button id="esq" title="Apaga os caminhos ensinados (em todas as contas)">📍 Esquecer caminhos</button>
+            <button id="calib" title="Na próxima vez que um NPC andar pra longe, ele pede pra você clicar no NPC de novo">🎯 Recalibrar clique no NPC</button>
             <button id="reset" title="Esquece os NPCs pulados/fechados e zera o cronômetro">♻ Limpar pulados e cronômetro</button>
+            <button id="dicas" title="Regras do jogo e como usar o macro">❓ Dicas</button>
+            <button id="avisar" title="Notificação do Windows quando a rota termina, para sozinha ou precisa de você (calibrar/ensinar)"></button>
           </div>
         </div>
-        <div class="lg"><div class="log" id="log" title="Clique pra ver o registro"></div></div>
+        <button class="lgb" id="lgb">Registro ▸</button>
+        <div class="log" id="log"></div>
       </div>
+    </div>
     </div>`;
   const $ = (id) => shadow.getElementById(id);
   const logs = [];
@@ -1144,15 +1400,38 @@
     render();
   }
   const nomeRegiao = (r) => r.split(' ').map(w => w.length > 2 ? w[0] + w.slice(1).toLowerCase() : w.toLowerCase()).join(' ');
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function htmlProgresso() {
+    const h = [];
+    if (gin.fazerNpc && ultimoContador && ultimoContador.total) {
+      const pc = Math.min(100, Math.round(100 * ultimoContador.feitos / ultimoContador.total));
+      h.push(`<div class="row" title="NPCs vencidos hoje (contador do jogo)"><span>NPCs</span><div class="bar"><i style="width:${pc}%"></i></div><b>${ultimoContador.feitos}/${ultimoContador.total}</b></div>`);
+    }
+    for (const reg of REGIOES.map(norm)) {
+      const m = painelGin.get(reg), l = painelLiga.get(reg);
+      if (!(m && m.size && gin.fazerGinasio) && !(l && gin.fazerLiga)) continue;
+      const nomes = { v: 'vencido', x: 'derrota', p: 'falta' };
+      const dots = m && gin.fazerGinasio ? [...m].map(([n, e]) => `<i class="${e}" title="${esc(n)}: ${nomes[e]}"></i>`).join('') : '';
+      const nv = m ? [...m.values()].filter(e => e === 'v').length : 0;
+      let tro = '';
+      if (l && gin.fazerLiga) {
+        const cls = l.feitos >= l.total ? 'v' : l.perdeu ? 'x' : '';
+        const tt = l.feitos >= l.total ? 'Liga concluída' : l.perdeu ? `Liga: perdeu p/ ${l.perdeu}` : `Liga: ${l.feitos}/${l.total}`;
+        tro = `<span class="tro ${cls}" title="${esc(tt)}">🏆 ${l.feitos}/${l.total}</span>`;
+      }
+      h.push(`<div class="row"><span title="${esc(nomeRegiao(reg))}">${esc(nomeRegiao(reg))}</span><div class="dots">${dots}</div>${tro}${dots ? `<b style="min-width:26px">${nv}/${m.size}</b>` : ''}</div>`);
+    }
+    return h.join('');
+  }
   function render() {
     if (!$('go')) return;
     $('go').innerHTML = (running ? (modoCaminhos ? '■ Parar caminhos' : '■ Parar') : '▶ Iniciar') + ' <kbd>F8</kbd>';
     $('go').className = 'go' + (running ? ' s' : '');
-    $('dot').className = 'dot' + (running ? ' on' : '');
-    const c = ultimoContador ? ` ${ultimoContador.feitos}/${ultimoContador.total}` : '';
+    $('avisar').textContent = cfg.avisar === false ? '🔕 Avisos do Windows: desligados' : '🔔 Avisos do Windows: ligados';
+    $('dot').className = $('pdot').className = 'dot' + (running ? ' on' : '');
     const f = (cfg.fechados || []).length;
     const partes = [];
-    if (gin.fazerNpc || stats.vencidos) partes.push(`NPCs ${stats.vencidos} vencidos${c ? ' ·' + c : ''}`);
+    if (gin.fazerNpc || stats.vencidos) partes.push(`${stats.vencidos} NPCs vencidos`);
     if (stats.derrotas) partes.push(`${stats.derrotas} derrota(s)`);
     if (puladas.size) partes.push(`${puladas.size} pulado(s)`);
     if (f) partes.push(`${f} fechado(s)`);
@@ -1163,12 +1442,23 @@
     $('tLiga').textContent = 'Liga'; $('tLiga').className = 'chip' + (gin.fazerLiga ? ' on' : '');
     for (const b of $('vel').children) b.className = b.dataset.v === cfg.velocidade ? 'on' : '';
     for (const b of $('regs').children) b.className = gin.regioes.includes(b.dataset.reg) ? 'on' : '';
+    const ph = htmlProgresso(); if ($('prog').innerHTML !== ph) $('prog').innerHTML = ph;
+    // "fazendo agora": a última coisa do registro, em destaque
+    const ult = (logs[0] || '').slice(9);
+    $('agora').textContent = running ? '→ ' + (ult || 'começando…') : (ult || 'Escolha o que fazer e aperte Iniciar');
+    $('agora').className = 'agora' + (running ? ' on' : '');
+    $('agora').title = ult;
     $('log').textContent = logs.join('\n');
+    // pílula (modo mini)
+    const pi = [];
+    if (gin.fazerNpc && ultimoContador) pi.push(`${ultimoContador.feitos}/${ultimoContador.total}`);
+    if (ginStats.vencidos || ginStats.derrotas) pi.push(`gin ${ginStats.vencidos}✓`);
+    $('pinfo').textContent = pi.join(' · ') || (running ? 'rodando' : 'parado');
     renderRelogio();
   }
   function renderRelogio() {
     const el = $('tm'); if (!el) return;
-    el.textContent = fmtTempo(tempoMs());
+    el.textContent = $('ptm').textContent = fmtTempo(tempoMs());
     $('est').textContent = running ? (modoCaminhos ? 'testando caminhos' : 'rodando') :
       relogio.concluida ? '✅ concluída' : tempoMs() ? 'pausado' : 'pronto';
   }
@@ -1194,17 +1484,24 @@
     if (!running) zerarRelogio();
     log('pulados, fechados e cronômetro limpos');
   };
-  $('min').onclick = () => shadow.querySelector('.p').classList.toggle('min');
+  $('min').onclick = () => setMin(true);
   $('eng').onclick = () => $('cfg').classList.toggle('vis');
-  $('log').onclick = () => $('log').classList.toggle('ab');
+  $('lgb').onclick = () => { const ab = $('log').classList.toggle('ab'); $('lgb').textContent = ab ? 'Registro ▾' : 'Registro ▸'; prenderNaTela(); };
   $('tNpc').onclick = () => { gin.fazerNpc = !gin.fazerNpc; saveGin(); render(); };
   $('tGin').onclick = () => { gin.fazerGinasio = !gin.fazerGinasio; saveGin(); render(); };
   $('tLiga').onclick = () => { gin.fazerLiga = !gin.fazerLiga; saveGin(); render(); };
   $('cam').onclick = () => { if (!running) start(true); };
+  const STORE_BV = 'pokeafk_rota_boasvindas_v1';
+  const boasVindas = (vis) => $('bv').classList.toggle('vis', vis);
+  $('dicas').onclick = () => boasVindas(true);
+  $('bvOk').onclick = () => { boasVindas(false); try { localStorage.setItem(STORE_BV, '1'); } catch {} };
+  $('bv').onclick = (e) => { if (e.target === $('bv')) $('bvOk').onclick(); };
+  $('calib').onclick = () => { gin.pos[CHAVE_CALIB] = { apagado: true, quando: Date.now() }; saveGin(); salvarCompartilhado(); log('🎯 na próxima vez que um NPC andar, ele vai pedir pra você clicar nele'); };
+  $('avisar').onclick = () => { cfg.avisar = cfg.avisar === false; saveCfg(); render(); };
   $('esq').onclick = () => {
     if (!confirm('Esquecer os caminhos dos ginásios em TODAS as contas? Ele vai pedir pra ensinar de novo.')) return;
     const agora = Date.now();
-    for (const k of Object.keys(gin.pos)) gin.pos[k] = { apagado: true, quando: agora };
+    for (const k of Object.keys(gin.pos)) if (k !== CHAVE_CALIB) gin.pos[k] = { apagado: true, quando: agora };
     gin.icone = { apagado: true, quando: agora }; saveGin(); salvarCompartilhado();
     log('caminhos dos ginásios esquecidos em todas as contas (vai pedir de novo)');
   };
@@ -1213,23 +1510,60 @@
     if (!$('av')) return;
     $('avt').textContent = msg ? '👆 ' + msg : '';
     $('av').classList.toggle('vis', !!msg);
-    if (msg) shadow.querySelector('.p').classList.remove('min');
+    if (msg) { setMin(false); avisarPedido(msg); }
+  }
+  // faixa amarela = o macro está esperando a pessoa (calibrar, ensinar caminho...): avisa no Windows
+  // também, pra quem está com o jogo minimizado. A mesma mensagem não repete antes de 2 min.
+  const pedidosAvisados = new Map();
+  function avisarPedido(msg) {
+    if (cfg.avisar === false || typeof window.__rotaAviso !== 'function') return;
+    if (Date.now() - (pedidosAvisados.get(msg) || 0) < 120000) return;
+    pedidosAvisados.set(msg, Date.now());
+    try { window.__rotaAviso(`Rota NPC · Conta ${window.__rotaConta || 1} · precisa de você`, '👆 ' + msg); } catch {}
   }
 
-  // arrastar o painel
+  // arrastar o painel (pela barra de cima ou pela pílula) e lembrar onde ficou
+  const STORE_POS = 'pokeafk_rota_painel_v1';
+  const posSalva = (() => { try { return JSON.parse(localStorage.getItem(STORE_POS)) || {}; } catch { return {}; } })();
+  function prenderNaTela() {
+    if (host.style.left === '' || host.style.left === 'auto') return; // ainda no canto padrão
+    const r = host.getBoundingClientRect();
+    host.style.left = Math.max(0, Math.min(innerWidth - r.width, r.left)) + 'px';
+    host.style.top = Math.max(0, Math.min(innerHeight - r.height, r.top)) + 'px';
+  }
+  function setMin(m) {
+    shadow.querySelector('.w').classList.toggle('min', m);
+    if (!!posSalva.min !== m) { posSalva.min = m; try { localStorage.setItem(STORE_POS, JSON.stringify(posSalva)); } catch {} }
+    prenderNaTela();
+  }
   (() => {
-    let dx, dy, drag = false;
-    shadow.querySelector('.h').addEventListener('pointerdown', (e) => {
+    let dx, dy, drag = false, mexeu = false, x0, y0;
+    const comecar = (e) => {
       if (e.target.closest('button')) return;
-      drag = true; const r = host.getBoundingClientRect(); dx = e.clientX - r.left; dy = e.clientY - r.top;
-    });
+      drag = true; mexeu = false; x0 = e.clientX; y0 = e.clientY;
+      const r = host.getBoundingClientRect(); dx = e.clientX - r.left; dy = e.clientY - r.top;
+    };
+    shadow.querySelector('.h').addEventListener('pointerdown', comecar);
+    $('pill').addEventListener('pointerdown', comecar);
     window.addEventListener('pointermove', (e) => {
       if (!drag) return;
-      host.style.left = Math.max(0, Math.min(innerWidth - 60, e.clientX - dx)) + 'px';
-      host.style.top = Math.max(0, Math.min(innerHeight - 30, e.clientY - dy)) + 'px';
+      if (!mexeu && Math.hypot(e.clientX - x0, e.clientY - y0) < 4) return;
+      mexeu = true;
+      const r = host.getBoundingClientRect();
+      host.style.left = Math.max(0, Math.min(innerWidth - r.width, e.clientX - dx)) + 'px';
+      host.style.top = Math.max(0, Math.min(innerHeight - r.height, e.clientY - dy)) + 'px';
       host.style.right = host.style.bottom = 'auto';
     });
-    window.addEventListener('pointerup', () => { drag = false; });
+    window.addEventListener('pointerup', () => {
+      if (drag && mexeu) {
+        const r = host.getBoundingClientRect();
+        posSalva.x = r.left / innerWidth; posSalva.y = r.top / innerHeight; // em fração: vale mesmo se a janela mudar
+        try { localStorage.setItem(STORE_POS, JSON.stringify(posSalva)); } catch {}
+      }
+      drag = false;
+    });
+    $('pill').addEventListener('click', () => { if (!mexeu) setMin(false); });
+    window.addEventListener('resize', prenderNaTela);
   })();
 
   window.addEventListener('keydown', (e) => {
@@ -1238,6 +1572,12 @@
 
   document.body.appendChild(host);
   render();
+  if (typeof posSalva.x === 'number') {
+    host.style.right = host.style.bottom = 'auto';
+    host.style.left = posSalva.x * innerWidth + 'px'; host.style.top = posSalva.y * innerHeight + 'px';
+  }
+  setMin(!!posSalva.min);
+  try { if (!localStorage.getItem(STORE_BV)) boasVindas(true); } catch {}
   if (typeof window.__rotaClick !== 'function') log('⚠ Abra pelo 3-INICIAR.bat: sem ele os cliques não funcionam.');
   window.RotaNPC = { start, stop, cfg, saveCfg, puladas, stats, lerResultado, localizarIcone, gin, lerGinasios };
 })();

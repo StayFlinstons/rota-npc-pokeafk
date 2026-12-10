@@ -44,6 +44,14 @@ PAINEL
   lenta), regiões dos ginásios (padrão: Kanto) e os botões
   abaixo.
 - Limpar: esquece os NPCs pulados/fechados e zera o cronômetro.
+- Barra dos NPCs e bolinhas dos ginásios (verde = vencido,
+  vermelho = perdeu) + 🏆 da Liga. A linha de destaque mostra o
+  que ele está fazendo agora; o resto fica em "Registro ▸".
+- "–" vira uma pílula pequena (clique pra abrir). Arraste o
+  painel: ele lembra o lugar.
+- 🔔 Avisos do Windows: notificação quando termina, para sozinho
+  ou precisa de você (faixa amarela). ⚙ liga/desliga.
+- ❓ Dicas: regras do jogo e como usar (aparece na 1ª vez).
 
 GINÁSIOS
 --------
@@ -75,6 +83,13 @@ O QUE ELE RESOLVE SOZINHO
 - NPC sem insígnia: pula, e lembra pra não perder tempo depois.
   Quando você ganhar a insígnia, ele percebe e volta a fazer.
 - No fim, tenta de novo os NPCs que pulou (repescagem).
+- NPC que anda: se o Z não pegar, ele clica no NPC e o jogo anda
+  até ele. Na 1ª vez pede (faixa amarela) pra você clicar em cima
+  do NPC uma vez (calibrar). Vale pra todas as contas. Errou?
+  ⚙ > 🎯 Recalibrar clique no NPC.
+- Caminhos de ginásio/Liga: ele clica assim que o personagem
+  para de andar. Se num caminho isso não der certo, volta a
+  esperar com calma nele (não precisa ensinar de novo).
 - Derrota: pula o NPC. 3 derrotas seguidas = para (cure o time).
 - Janelas "Já batalhamos hoje", "Novo golpe" e telas que travam
   o mapa: fecha sozinho (o golpe dá pra aprender depois).

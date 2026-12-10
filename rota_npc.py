@@ -256,6 +256,35 @@ async def gin_salvar(texto):
         pass
 
 
+# Notificação do Windows (balão no canto da tela) usando o próprio PowerShell: nada pra instalar.
+# Título/texto vão por variável de ambiente pra não ter problema com aspas e acentos.
+_PS_AVISO = r"""
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$x = New-Object Windows.Data.Xml.Dom.XmlDocument
+$x.LoadXml('<toast><visual><binding template="ToastGeneric"><text/><text/></binding></visual></toast>')
+$t = $x.GetElementsByTagName('text')
+$t.Item(0).AppendChild($x.CreateTextNode($env:ROTA_T)) | Out-Null
+$t.Item(1).AppendChild($x.CreateTextNode($env:ROTA_M)) | Out-Null
+$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))
+"""
+
+
+def avisar_windows(titulo, texto):
+    if os.name != "nt":
+        return
+    try:
+        import base64
+        cmd = base64.b64encode(_PS_AVISO.encode("utf-16-le")).decode()
+        env = dict(os.environ, ROTA_T=str(titulo)[:120], ROTA_M=str(texto)[:300])
+        subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", cmd],
+                         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception:
+        pass
+
+
 async def main(forcado=None, conta=1):
     if not SCRIPT_JS.exists():
         sys.exit(f"Não achei {SCRIPT_JS.name} na mesma pasta deste arquivo.")
@@ -293,6 +322,15 @@ async def main(forcado=None, conta=1):
             # caminhos dos ginásios ficam num arquivo da pasta: todas as contas usam os mesmos
             await page.expose_function("__rotaGinLer", gin_ler)
             await page.expose_function("__rotaGinSalvar", gin_salvar)
+
+            async def aviso(titulo, texto):
+                avisar_windows(titulo, texto)
+                try:
+                    print(f"  🔔 {titulo}: {texto}", flush=True)
+                except Exception:
+                    pass
+
+            await page.expose_function("__rotaAviso", aviso)
 
         await ctx.add_init_script(injetar)
         ctx.on("page", lambda pg: asyncio.ensure_future(preparar(pg)))
